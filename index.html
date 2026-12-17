@@ -1255,24 +1255,59 @@ function vActasProfDet(pid){
       ${extra.length?`<h4>Actas no programadas</h4>${tablaActas(extra,false)}`:''}
     </section>`;
 }
+const DOMINIOS_VERIFICADOS=['gmail.com','hotmail.com','hotmail.es','outlook.com','outlook.es','live.com','yahoo.com','yahoo.es','icloud.com','proton.me','protonmail.com','bogota.gov.co','idrd.gov.co','scrd.gov.co'];
+function dominioValido(correo){
+  const parts=String(correo||'').trim().toLowerCase().split('@');
+  if(parts.length!==2||!parts[0]||!parts[1])return false;
+  const dom=parts[1];
+  if(!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(dom))return false;
+  if(DOMINIOS_VERIFICADOS.includes(dom))return true;
+  if(dom.endsWith('.gov.co')||dom.endsWith('.edu.co')||dom.endsWith('.org.co'))return true;
+  return false;
+}
+function sugerirUsuario(correo){
+  const pref=String(correo||'').trim().toLowerCase().split('@')[0]||'';
+  return pref.replace(/[^a-z0-9._-]/g,'').slice(0,30);
+}
+function usuarioSimilarCorreo(usuario,correo){
+  const pref=sugerirUsuario(correo);
+  const u=String(usuario||'').trim().toLowerCase();
+  if(!pref||!u)return false;
+  if(u===pref)return true;
+  const baseP=pref.replace(/[._-]/g,''), baseU=u.replace(/[._-]/g,'');
+  if(baseP===baseU)return true;
+  const min=Math.min(4,baseP.length,baseU.length);
+  return min>=3 && (baseU.startsWith(baseP.slice(0,min)) || baseP.startsWith(baseU.slice(0,min)));
+}
+function mensajeCredenciales(u){
+  return `Hola ${u.nombre},\n\nSe ha creado tu cuenta en el sistema Seguimiento Escuelas Deportivas:\n\n• Enlace: https://fredinho07.github.io/registro-actas/\n• Rol: ${u.role==='supervisor'?'Supervisor':'Profesor (contratista)'}\n• Usuario: ${u.usuario}\n• Contraseña: ${u.clave}\n\nPor favor guarda estas credenciales en un lugar seguro.\n`;
+}
+
 function vUsuarios(){
   if(S.role!=='supervisor')return '<div class="panel empty">Acceso restringido al supervisor.</div>';
   const us=(S.data.usuarios||[]).slice().sort((a,b)=>(a.role===b.role?a.nombre.localeCompare(b.nombre):a.role==='supervisor'?-1:1));
+  const ult=S.ultimoCreado;
+  const mailto=ult?`mailto:${encodeURIComponent(ult.correo)}?subject=${encodeURIComponent('Tus credenciales · Seguimiento Escuelas Deportivas')}&body=${encodeURIComponent(mensajeCredenciales(ult))}`:'';
   return `<div class="row between"><div><h2>Gestión de usuarios</h2><p class="muted small">Solo el supervisor/administrador puede crear, consultar o eliminar cuentas.</p></div><span class="pill azul">${us.length} cuenta${us.length===1?'':'s'} registrada${us.length===1?'':'s'}</span></div>
+  ${ult?`<section class="panel" style="border-color:var(--ok);background:var(--ok-soft)">
+    <div class="row between"><div><h3 style="color:var(--ok)">✓ Usuario creado: ${esc(ult.nombre)}</h3><p class="small">Correo: <b>${esc(ult.correo)}</b> · Usuario: <code>${esc(ult.usuario)}</code> · Contraseña: <code>${esc(ult.clave)}</code></p></div>
+    <div class="row"><a class="btn ok" href="${mailto}">✉ Enviar correo</a><button type="button" class="btn" data-do="copiarCred">Copiar mensaje</button><button type="button" class="btn link" data-do="cerrarCred">Cerrar</button></div></div>
+    <p class="tiny muted">Al hacer clic en <b>Enviar correo</b> se abre tu correo (Gmail/Outlook) con el usuario y la contraseña ya escritos, listo para enviar.</p>
+  </section>`:''}
   <section class="panel"><header><h3>Crear nuevo usuario</h3></header>
     <form class="form" id="f-admin-user" novalidate>
       <div class="field"><label class="lbl" for="au-nombre">Nombre completo</label><input type="text" id="au-nombre" placeholder="Ej. Laura Méndez" required></div>
       <div class="field"><label class="lbl" for="au-role">Rol / permisos</label><select id="au-role"><option value="profesor">Profesor (contratista)</option><option value="supervisor">Supervisor (administrador)</option></select></div>
-      <div class="field" id="au-area-box"><label class="lbl" for="au-area">Deporte / Centro de interés</label><select id="au-area">${Object.keys(CENTROS).map(c=>`<option>${c}</option>`).join('')}</select></div>
-      <div class="field"><label class="lbl" for="au-user">Usuario o correo</label><input type="text" id="au-user" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Ej. laura.mendez" required></div>
-      <div class="field"><label class="lbl" for="au-pass">Contraseña inicial</label><input type="text" id="au-pass" autocomplete="off" placeholder="Mínimo 4 caracteres" required></div>
+      <div class="field"><label class="lbl" for="au-correo">Correo electrónico</label><input type="email" id="au-correo" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Ej. laura.mendez@gmail.com" required><span class="tiny muted">Dominios verificados: @gmail.com, @hotmail.com, @outlook.com, @yahoo.com, @icloud.com, *.gov.co, *.edu.co</span></div>
+      <div class="field"><label class="lbl" for="au-user">Usuario (basado en el correo)</label><input type="text" id="au-user" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Se llena desde el correo" required></div>
+      <div class="field"><label class="lbl" for="au-pass">Contraseña inicial</label><input type="text" id="au-pass" autocomplete="off" placeholder="Mínimo 8 caracteres (letras y números)" required></div>
       <p class="err field full" id="err-au" role="alert"></p>
       <div class="field full"><button type="submit" class="btn primary" id="au-crear">+ Crear usuario</button></div>
     </form>
   </section>
   <section class="panel"><header><h3>Usuarios registrados</h3></header>
-    <div class="tablebox"><table><thead><tr><th>Nombre</th><th>Usuario</th><th>Rol</th><th>Deporte / Área</th><th></th></tr></thead><tbody>
-    ${us.map(u=>{const p=u.profId?prof(u.profId):null;const yo=S.user&&S.user.id===u.id;return `<tr><td><b>${esc(u.nombre)}</b>${yo?' <span class="pill gris">Tú</span>':''}</td><td><code>${esc(u.usuario)}</code></td><td>${u.role==='supervisor'?'<span class="pill dot azul">Supervisor</span>':'<span class="pill dot verde">Profesor</span>'}</td><td>${p?esc((p.centros||[]).join(', ')):'—'}</td><td>${yo?'':'<button type="button" class="btn sm bad" data-do="delUsuario" data-id="'+esc(u.id)+'">Eliminar</button>'}</td></tr>`}).join('')||'<tr><td colspan="5" class="empty">Aún no hay usuarios registrados.</td></tr>'}
+    <div class="tablebox"><table><thead><tr><th>Nombre</th><th>Usuario</th><th>Correo</th><th>Rol</th><th></th></tr></thead><tbody>
+    ${us.map(u=>{const yo=S.user&&S.user.id===u.id;return `<tr><td><b>${esc(u.nombre)}</b>${yo?' <span class="pill gris">Tú</span>':''}</td><td><code>${esc(u.usuario)}</code></td><td>${esc(u.correo||'—')}</td><td>${u.role==='supervisor'?'<span class="pill dot azul">Supervisor</span>':'<span class="pill dot verde">Profesor</span>'}</td><td>${yo?'':'<button type="button" class="btn sm bad" data-do="delUsuario" data-id="'+esc(u.id)+'">Eliminar</button>'}</td></tr>`}).join('')||'<tr><td colspan="5" class="empty">Aún no hay usuarios registrados.</td></tr>'}
     </tbody></table></div>
   </section>`;
 }
@@ -1359,6 +1394,8 @@ document.addEventListener('click',e=>{
       save();S.ad=null;S.actaVer=acta.id;render();window.scrollTo(0,0);toast(a.editId?'Acta corregida y enviada a revisión':'Acta guardada y enviada a revisión');break;}
     case 'subirActa':{const t=D.tareas.find(x=>x.id===el.dataset.t);S.ad=nuevaActa(t);render();window.scrollTo(0,0);break;}
     case 'corregirActa':{const a=D.actas.find(x=>x.id===el.dataset.id);S.ad=Object.assign(JSON.parse(JSON.stringify(a)),{editId:a.id,obsPrev:a.obs});render();window.scrollTo(0,0);break;}
+    case 'copiarCred':{if(S.ultimoCreado){const txt=mensajeCredenciales(S.ultimoCreado);try{navigator.clipboard.writeText(txt).then(()=>toast('Mensaje copiado al portapapeles'),()=>toast('No se pudo copiar'))}catch(_){toast('No se pudo copiar')}}break;}
+    case 'cerrarCred':{S.ultimoCreado=null;render();break;}
     case 'delUsuario':{if(S.role!=='supervisor'){toast('Acción solo permitida al supervisor');break}const uidDel=el.dataset.id;if(S.user&&S.user.id===uidDel){toast('No puedes eliminar tu propia cuenta');break}const uObj=(D.usuarios||[]).find(x=>x.id===uidDel);if(!uObj)break;D.usuarios=D.usuarios.filter(x=>x.id!==uidDel);save();render();toast('Usuario '+uObj.usuario+' eliminado');break;}
     case 'validarActa':case 'devolverActa':{if(S.role!=='supervisor'){toast('Acción solo permitida al supervisor');break}
       const a=D.actas.find(x=>x.id===S.actaVer);const obs=($('val-obs')||{value:''}).value.trim();
@@ -1439,14 +1476,13 @@ document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.tar
 function contarAsist(){const cs=[...document.querySelectorAll('[data-asist]')];const n=cs.filter(c=>c.checked).length;cs.forEach(c=>c.closest('.asist-item').classList.toggle('off',!c.checked));const el=$('as-cuenta');if(el)el.textContent=n+' de '+cs.length+' asistieron'}
 /* Números de documento y teléfonos: solo dígitos (el pasaporte también admite letras) */
 function soloNum(t){const sel=t.dataset.num&&$(t.dataset.num);const alfa=sel&&sel.value==='Pasaporte';const v=alfa?t.value.toUpperCase().replace(/[^A-Z0-9]/g,''):t.value.replace(/\D/g,'');if(v!==t.value)t.value=v;t.inputMode=alfa?'text':'numeric'}
-document.addEventListener('input',e=>{const t=e.target;if(t.dataset&&t.dataset.num!==undefined)soloNum(t);if(t.dataset.ad&&S.ad){S.ad[t.dataset.ad]=t.value}});
+document.addEventListener('input',e=>{const t=e.target;if(t.dataset&&t.dataset.num!==undefined)soloNum(t);if(t.dataset.ad&&S.ad){S.ad[t.dataset.ad]=t.value}if(t.id==='au-correo'){const u=$('au-user');if(u&&!u.dataset.manual)u.value=sugerirUsuario(t.value)}if(t.id==='au-user'){t.dataset.manual=t.value?'1':''}});
 document.addEventListener('change',e=>{
   const t=e.target;const D=S.data;
   if(t.id==='in-tipo'||t.id==='aa-tipo'){const d=$(t.id==='in-tipo'?'in-doc':'aa-doc');if(d)soloNum(d);return}
   if(t.dataset.asist){contarAsist();return}
   if(t.dataset.ad&&S.ad){S.ad[t.dataset.ad]=t.value;return}
   switch(t.id){
-    case 'au-role':{const b=$('au-area-box');if(b)b.style.display=t.value==='profesor'?'':'none';return;}
     case 'sel-prof':S.profId=t.value;S.gSel=null;S.ad=null;S.actaVer=null;S.as={g:'',f:''};render();return;
     case 'as-grupo':S.as={g:t.value,f:(pendientes([IX.g[t.value]])[0]||{}).f||HOY};S.asFotos=[];render();return;
     case 'as-fecha':if(t.value){S.as.f=t.value;render()}return;
@@ -1479,27 +1515,32 @@ document.addEventListener('submit',e=>{
   if(e.target.id==='f-login'){
     const u=$('lg-user').value.trim().toLowerCase(),p=$('lg-pass').value;
     if(!u||!p){setErr('err-login','Escribe tu usuario y tu contraseña.');return}
-    const acc=(D.usuarios||[]).find(x=>x.usuario===u);
+    const acc=(D.usuarios||[]).find(x=>x.usuario===u||(x.correo&&x.correo.toLowerCase()===u));
     if(!acc||acc.clave!==p){setErr('err-login','Usuario o contraseña incorrectos. Revisa e intenta de nuevo.');$('lg-pass').value='';$('lg-pass').focus();return}
     S.user=Object.assign({},acc);delete S.user.clave;S.role=acc.role;if(acc.profId)S.profId=acc.profId;guardarSesion();
     S.ad=null;S.as={g:'',f:''};go(acc.role==='profesor'?'inicio':'dashboard');toast('Bienvenido, '+nombreUsuario().split(' ')[0]);return;
   }
   if(e.target.id==='f-admin-user'){
     if(S.role!=='supervisor'){setErr('err-au','Solo el supervisor puede crear usuarios.');return}
-    const nombre=$('au-nombre').value.trim(),role=$('au-role').value,u=$('au-user').value.trim().toLowerCase(),p=$('au-pass').value;
-    if(!nombre||!u||!p){setErr('err-au','Completa nombre, usuario y contraseña.');return}
-    if(p.length<4){setErr('err-au','La contraseña debe tener al menos 4 caracteres.');return}
+    const nombre=$('au-nombre').value.trim(),role=$('au-role').value,correo=$('au-correo').value.trim().toLowerCase(),u=$('au-user').value.trim().toLowerCase(),p=$('au-pass').value;
+    if(!nombre||!correo||!u||!p){setErr('err-au','Completa nombre, correo, usuario y contraseña.');return}
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)){setErr('err-au','El correo electrónico no tiene un formato válido.');return}
+    if(!dominioValido(correo)){setErr('err-au','El dominio de correo no está en la lista de dominios verificados (ej. @gmail.com, @hotmail.com, @outlook.com, @yahoo.com, @icloud.com, *.gov.co, *.edu.co).');return}
+    if(!usuarioSimilarCorreo(u,correo)){setErr('err-au','El usuario debe coincidir o ser similar a la primera parte del correo ('+sugerirUsuario(correo)+').');return}
+    if(p.length<8||!/[A-Za-z]/.test(p)||!/\d/.test(p)){setErr('err-au','La contraseña debe tener mínimo 8 caracteres e incluir letras y números.');return}
     if(!D.usuarios)D.usuarios=[];
     if(D.usuarios.some(x=>x.usuario===u)){setErr('err-au','Ese usuario ya existe.');return}
+    if(D.usuarios.some(x=>x.correo&&x.correo.toLowerCase()===correo)){setErr('err-au','Ya existe un usuario con ese correo.');return}
     let profId=null;
     if(role==='profesor'){
       profId=uid('p');
-      const area=$('au-area')?$('au-area').value:'Fútbol';
-      D.profesores.push({id:profId,nombre,centros:[area],correo:u.includes('@')?u:u+'@programa.local'});
+      D.profesores.push({id:profId,nombre,centros:[],correo});
     }
-    D.usuarios.push({id:uid('u'),usuario:u,clave:p,role,nombre,profId});
+    const nuevo={id:uid('u'),usuario:u,correo,clave:p,role,nombre,profId};
+    D.usuarios.push(nuevo);
+    S.ultimoCreado=nuevo;
     save();render();
-    toast('Usuario creado: '+u+' ('+(role==='supervisor'?'Supervisor':'Profesor')+')');return;
+    toast('Usuario creado: '+u+'. Ya puedes enviarle el correo.');return;
   }
   if(e.target.id==='f-grupo'){
     const dias=[1,2,3,4,5,6].filter(d=>$('ng-d'+d).checked);const hi=$('ng-hi').value,hf=$('ng-hf').value;
