@@ -31,7 +31,8 @@ h1{font-size:1.2rem} h2{font-size:1.35rem} h3{font-size:1.05rem} h4{font-size:.9
 p{margin:0}
 button,input,select,textarea{font:inherit;color:inherit}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.wrap{max-width:1120px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1680px;margin:0 auto;padding-left:max(clamp(14px,2.2vw,36px),env(safe-area-inset-left,0px));padding-right:max(clamp(14px,2.2vw,36px),env(safe-area-inset-right,0px))}
+.req{color:var(--bad);margin-left:2px;font-weight:700}
 header.top{position:sticky;top:0;z-index:5;background:var(--surface);border-bottom:1px solid var(--line)}
 .topbar{background:var(--bog-red);color:#fff;border-bottom:4px solid var(--bog-yellow)}
 .topbar h1{color:#fff}.topbar .brand small,.topbar .userbox .who span,.topbar .muted{color:rgba(255,255,255,.88)!important}
@@ -517,7 +518,7 @@ const S={data:emptyData(),role:'profesor',tab:'inicio',profId:'p1',
   fs:{prof:'',acomp:'',sem:''},sesLim:40,sesSel:null,
   rg:{esc:'',prof:''},
   rep:{dia:'',mes:TODAY.getDate()<15?iso(new Date(TODAY.getFullYear(),TODAY.getMonth()-1,1)).slice(0,7):HOY.slice(0,7),grupo:''},
-  supDocMes:HOY.slice(0,7),user:null,regMode:false,
+  supDocMes:HOY.slice(0,7),supAct:{prof:'',est:''},user:null,regMode:false,
   ev:{mes:iso(new Date(TODAY.getFullYear(),TODAY.getMonth()-1,1)).slice(0,7),prof:null},
   sa:{mes:TODAY.getDate()<8?iso(new Date(TODAY.getFullYear(),TODAY.getMonth()-1,1)).slice(0,7):HOY.slice(0,7),prof:null,filtro:''},volverA:null};
 let IX={};
@@ -553,16 +554,22 @@ function refrescarFotos(k){const th=$(k+'-thumbs');if(th)th.innerHTML=thumbsEdit
 /* Agrega al acta el asistente que se está llenando. Devuelve el error, o '' si quedó agregado */
 function agregarAsis(){
   const v=id=>$(id).value.trim();let err='';
+  const cont=v('aa-cont');
+  const okCont=/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cont)||/^3\d{9}$/.test(cont);
   if(!v('aa-doc')||!v('aa-nombre'))err='Escribe el número de documento y el nombre del asistente.';
   else if(v('aa-doc').length<5)err='El número de documento parece incompleto.';
-  else if(!firmaInk)err='Falta la firma del asistente.';
+  else if(!v('aa-ent'))err='Escribe la entidad del asistente.';
+  else if(!v('aa-dep'))err='Escribe la dependencia del asistente.';
+  else if(!cont)err='Escribe el correo electrónico o el celular de contacto.';
+  else if(!okCont)err='El contacto debe ser un correo válido o un celular de 10 dígitos que empiece por 3.';
+  else if(!(firmaInk||firmaArchivo))err='Falta la firma del asistente: fírmala en la pantalla o carga el archivo.';
   else if(!$('aa-cons').checked)err='El asistente debe aceptar el consentimiento de tratamiento de datos.';
   if(err){setErr('err-aa',err);return false}
-  S.ad.asistentes.push({tipoDoc:v('aa-tipo'),doc:v('aa-doc'),nombre:v('aa-nombre'),identitario:v('aa-ident'),entidad:v('aa-ent')||'Comunidad',dependencia:v('aa-dep')||'No aplica',cargo:v('aa-cargo'),vinc:v('aa-vinc'),contacto:v('aa-cont'),firma:firmaData(),firmado:true});
+  S.ad.asistentes.push({tipoDoc:v('aa-tipo'),doc:v('aa-doc'),nombre:v('aa-nombre'),identitario:v('aa-ident'),entidad:v('aa-ent'),dependencia:v('aa-dep'),cargo:v('aa-cargo'),vinc:v('aa-vinc'),contacto:cont,firma:firmaData(),firmado:true});
   ['aa-doc','aa-nombre','aa-ident','aa-cont'].forEach(id=>$(id).value='');$('aa-cons').checked=false;borrarFirma();setErr('err-aa','');
   $('ad-lista').innerHTML=listaAsistActa();return true;
 }
-const asisEnCurso=()=>!!($('aa-doc')&&($('aa-doc').value.trim()||$('aa-nombre').value.trim()||firmaInk));
+const asisEnCurso=()=>!!($('aa-doc')&&($('aa-doc').value.trim()||$('aa-nombre').value.trim()||firmaInk||firmaArchivo));
 /* Al volver de un detalle, la página regresa a donde estaba la lista */
 const ABRE=['verActa','verSesion','abrirGrupo','saProf','evProf','verSesionDesde'];const pilaScroll=[];
 function volverScroll(){const y=pilaScroll.pop();if(y!=null)requestAnimationFrame(()=>window.scrollTo(0,y))}
@@ -708,7 +715,7 @@ function vGrupoDet(g){
         <div class="field"><label class="lbl" for="in-edad">Edad</label><input type="number" id="in-edad" min="3" max="99"></div>
         <div class="field"><label class="lbl" for="in-sexo">Sexo</label><select id="in-sexo"><option value="F">Femenino</option><option value="M">Masculino</option><option value="O">Otro / prefiere no decir</option></select></div>
         <div class="field"><label class="lbl" for="in-barrio">Barrio</label><select id="in-barrio">${ESCENARIOS.map(e=>`<option${e.b===ESC[g.escenarioId].b?' selected':''}>${esc(e.b)}</option>`).join('')}</select></div>
-        <div class="field"><label class="lbl" for="in-tel">Teléfono (o del acudiente)</label><input type="tel" id="in-tel" inputmode="numeric" maxlength="10" data-num=""></div>
+        <div class="field"><label class="lbl" for="in-tel">Celular de 10 dígitos (o del acudiente)<span class="req" aria-hidden="true">*</span></label><input type="tel" id="in-tel" inputmode="numeric" maxlength="10" data-num="" placeholder="3001234567" aria-required="true" autocomplete="off"></div>
         <label class="check field full" for="in-hab"><input type="checkbox" id="in-hab"><span><b>Autorización de tratamiento de datos (habeas data)</b><span class="legal" style="display:block;margin-top:4px">${HABEAS_INS}</span></span></label>
         <p class="err field full" id="err-ins" role="alert"></p>
         <div class="field full"><button type="submit" class="btn primary" id="in-guardar">Inscribir</button></div>
@@ -815,18 +822,21 @@ function formActa(){
   </div></section>
   <section class="panel"><header><h3>Asistentes</h3><span class="tiny muted">Cada asistente firma en la pantalla y acepta el tratamiento de datos</span></header>
     <div id="ad-lista">${listaAsistActa()}</div>
-    <div class="note"><h4 style="margin-bottom:8px">Agregar asistente</h4>
+    <div class="note"><h4 style="margin-bottom:4px">Agregar asistente</h4><p class="tiny muted" style="margin-bottom:8px">Los campos con <span class="req">*</span> son obligatorios.</p>
     <div class="form">
-      <div class="field"><label class="lbl" for="aa-tipo">Tipo de documento</label><select id="aa-tipo">${TIPOS_DOC.map(t=>`<option>${t}</option>`).join('')}</select></div>
-      <div class="field"><label class="lbl" for="aa-doc">Número de documento</label><input type="text" id="aa-doc" inputmode="numeric" maxlength="12" data-num="aa-tipo" autocomplete="off"></div>
-      <div class="field"><label class="lbl" for="aa-nombre">Nombres y apellidos (jurídico o legal)</label><input type="text" id="aa-nombre"></div>
+      <div class="field"><label class="lbl" for="aa-tipo">Tipo de documento<span class="req" aria-hidden="true">*</span></label><select id="aa-tipo">${TIPOS_DOC.map(t=>`<option>${t}</option>`).join('')}</select></div>
+      <div class="field"><label class="lbl" for="aa-doc">Número de documento<span class="req" aria-hidden="true">*</span></label><input type="text" id="aa-doc" inputmode="numeric" maxlength="12" data-num="aa-tipo" autocomplete="off" aria-required="true"></div>
+      <div class="field"><label class="lbl" for="aa-nombre">Nombres y apellidos (jurídico o legal)<span class="req" aria-hidden="true">*</span></label><input type="text" id="aa-nombre" aria-required="true"></div>
       <div class="field"><label class="lbl" for="aa-ident">Nombre identitario (opcional)</label><input type="text" id="aa-ident"></div>
-      <div class="field"><label class="lbl" for="aa-ent">Entidad</label><input type="text" id="aa-ent" value="Comunidad" list="entidades"><datalist id="entidades"><option value="Comunidad"><option value="Junta de acción comunal"><option value="Institución educativa"><option value="Alcaldía local"></datalist></div>
-      <div class="field"><label class="lbl" for="aa-dep">Dependencia</label><input type="text" id="aa-dep" value="No aplica"></div>
-      <div class="field"><label class="lbl" for="aa-cargo">Cargo</label><select id="aa-cargo">${CARGOS.map(c=>`<option>${c}</option>`).join('')}</select></div>
-      <div class="field"><label class="lbl" for="aa-vinc">Tipo de vinculación</label><select id="aa-vinc">${VINC.map(c=>`<option>${c}</option>`).join('')}</select></div>
-      <div class="field"><label class="lbl" for="aa-cont">Correo electrónico o teléfono</label><input type="text" id="aa-cont"></div>
-      <div class="field full firma-box"><span class="lbl">Firma</span><canvas id="firma" aria-label="Área para firmar con el dedo o el mouse"></canvas><div class="row"><button type="button" class="btn sm" id="firma-borrar" data-do="borrarFirma">Borrar firma</button><span class="tiny muted">Firma con el dedo en el celular o con el mouse.</span></div></div>
+      <div class="field"><label class="lbl" for="aa-ent">Entidad<span class="req" aria-hidden="true">*</span></label><input type="text" id="aa-ent" value="Alcaldía Local de San Cristóbal" list="entidades" aria-required="true"><datalist id="entidades"><option value="Alcaldía Local de San Cristóbal"><option value="Comunidad"><option value="Junta de acción comunal"><option value="Institución educativa"></datalist></div>
+      <div class="field"><label class="lbl" for="aa-dep">Dependencia<span class="req" aria-hidden="true">*</span></label><input type="text" id="aa-dep" value="Planeación" list="dependencias" aria-required="true"><datalist id="dependencias"><option value="Planeación"><option value="No aplica"></datalist></div>
+      <div class="field"><label class="lbl" for="aa-cargo">Cargo<span class="req" aria-hidden="true">*</span></label><select id="aa-cargo">${CARGOS.map(c=>`<option>${c}</option>`).join('')}</select></div>
+      <div class="field"><label class="lbl" for="aa-vinc">Tipo de vinculación<span class="req" aria-hidden="true">*</span></label><select id="aa-vinc">${VINC.map(c=>`<option>${c}</option>`).join('')}</select></div>
+      <div class="field"><label class="lbl" for="aa-cont">Correo electrónico o celular (10 dígitos)<span class="req" aria-hidden="true">*</span></label><input type="text" id="aa-cont" aria-required="true" autocomplete="off" placeholder="correo@ejemplo.com o 3001234567"></div>
+      <div class="field full firma-box"><span class="lbl">Firma<span class="req" aria-hidden="true">*</span></span><canvas id="firma" aria-label="Área para firmar con el dedo o el mouse"></canvas>
+        <div class="row"><button type="button" class="btn sm" id="firma-borrar" data-do="borrarFirma">Borrar firma</button><label class="btn sm" for="aa-firma-file">📎 Cargar firma (PNG, JPG o PDF)</label><input type="file" id="aa-firma-file" accept=".png,.jpg,.jpeg,.pdf,image/png,image/jpeg,application/pdf" hidden></div>
+        <span class="tiny muted">Firma con el dedo o el mouse, o carga una imagen o un PDF con tu firma (por ejemplo, la que guardas en Adobe Reader). Se recorta sola.</span>
+        <div id="firma-prev" class="row" aria-live="polite"></div></div>
       <label class="check field full" for="aa-cons"><input type="checkbox" id="aa-cons"><span class="legal">${CONSENT}</span></label>
       <p class="err field full" id="err-aa" role="alert"></p>
       <div class="field full"><button type="button" class="btn primary" id="aa-agregar" data-do="agregarAsistente">Agregar asistente</button></div>
@@ -1362,12 +1372,39 @@ function vUsuarios(){
     </tbody></table></div>
   </section>`;
 }
+/* Informe de actas del mes (supervisor): un profesor o todos */
+function portadaActas(as,mes){
+  const por={};as.forEach(a=>{(por[a.profId]=por[a.profId]||[]).push(a)});
+  const c=(l,e)=>l.filter(a=>(a.estado||'por_validar')===e).length;
+  const ids=Object.keys(por).sort((x,y)=>prof(x).nombre.localeCompare(prof(y).nombre));
+  const td=n=>`<td style="text-align:center">${n}</td>`;
+  const filas=ids.map(id=>{const l=por[id];return `<tr><td>${esc(prof(id).nombre)}</td>${td(l.length)}${td(c(l,'validada'))}${td(c(l,'por_validar'))}${td(c(l,'devuelta'))}</tr>`}).join('');
+  return `<div class="acta-doc"><p class="tit" style="margin:0 0 4px">INFORME DE ACTAS DE REUNIÓN</p><p style="text-align:center;margin:0 0 14px">${mesLabel(mes)} · Programa Escuelas Deportivas</p><table><thead><tr><th>Profesor</th><th>Actas</th><th>Validadas</th><th>Por validar</th><th>Devueltas</th></tr></thead><tbody>${filas}<tr><td><b>Total</b></td>${td(as.length)}${td(c(as,'validada'))}${td(c(as,'por_validar'))}${td(c(as,'devuelta'))}</tr></tbody></table></div>`;
+}
+function panelInforme(k){
+  const A=S.supAct;
+  const as=S.data.actas.filter(a=>(!A.prof||a.profId===A.prof)&&a.fecha.slice(0,7)===k&&(!A.est||(a.estado||'por_validar')===A.est));
+  const cnt=e=>as.filter(a=>(a.estado||'por_validar')===e).length;
+  const nProf=new Set(as.map(a=>a.profId)).size;
+  const dis=as.length?'':' disabled';
+  return `<section class="panel"><header><h3>Informe de actas · ${mesLabel(k)}</h3><span class="pill ${as.length?'azul':'gris'}">${as.length} acta${as.length===1?'':'s'}</span></header>
+    <p class="small muted">Elige un profesor o todos y descarga las actas del mes para armar el informe de cierre.</p>
+    <div class="form" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">
+      ${selF('sact-prof','Profesor',A.prof,[['','Todos los profesores'],...S.data.profesores.map(p=>[p.id,p.nombre])])}
+      ${selF('sact-est','Estado del acta',A.est,[['','Todas'],['validada','Solo validadas'],['por_validar','Por validar'],['devuelta','Devueltas']])}
+    </div>
+    <div class="row small"><span class="pill dot verde">${cnt('validada')} validadas</span><span class="pill dot amarillo">${cnt('por_validar')} por validar</span><span class="pill dot rojo">${cnt('devuelta')} devueltas</span>${A.prof?'':`<span class="pill gris">${nProf} profesor${nProf===1?'':'es'} con actas</span>`}</div>
+    <div class="row"><button type="button" class="btn primary" id="inf-pdf" data-do="actasPdf" data-p="${esc(A.prof)}" data-m="${k}" data-e="${esc(A.est)}"${dis}>Descargar todas en un PDF</button><button type="button" class="btn" id="inf-csv" data-do="actasCsv" data-p="${esc(A.prof)}" data-m="${k}" data-e="${esc(A.est)}"${dis}>Lista en Excel</button></div>
+    <p class="tiny muted">El PDF trae una portada con el resumen por profesor y luego cada acta en su hoja. Se abre la ventana de impresión: elige "Guardar como PDF" como destino.</p>
+  </section>`;
+}
 function vDocsSup(){
   const meses=mesesPrograma();const k=S.supDocMes;
   const filas=S.data.profesores.map(p=>{const ds=S.data.documentos.filter(d=>d.profId===p.id&&d.mes===k);return{p,ds}});
   const comp=filas.filter(x=>x.ds.length===3).length;
   return `<div class="row between"><div><h2>Documentos por profesor</h2><p class="muted small">${comp} de ${filas.length} profesores con los 3 documentos de ${mesLabel(k)}</p></div>
   <div class="field" style="width:200px"><label class="lbl" for="sdoc-mes">Mes</label><select id="sdoc-mes">${meses.slice().reverse().map(m=>`<option value="${m}"${m===k?' selected':''}>${mesLabel(m)}</option>`).join('')}</select></div></div>
+  ${panelInforme(k)}
   ${visorDoc()}
   <div class="tablebox"><table><thead><tr><th>Profesor</th>${DOC_TIPOS.map(t=>`<th>${t}</th>`).join('')}<th>Estado</th></tr></thead><tbody>
   ${filas.map(({p,ds})=>`<tr><td>${esc(p.nombre)}</td>${DOC_TIPOS.map(t=>{const d=ds.find(x=>x.tipo===t);return `<td>${d?`<div class="row" style="flex-wrap:nowrap"><span class="pill dot verde">${fmt(d.fecha)}</span>${btnVer('verDoc',d.id,'Ver')}</div>`:'<span class="pill dot rojo">Pendiente</span>'}</td>`}).join('')}<td>${ds.length===3?'<span class="pill verde">Completo</span>':`<span class="pill amarillo">${ds.length}/3</span>`}</td></tr>`).join('')}
@@ -1375,18 +1412,69 @@ function vDocsSup(){
 }
 
 /* ================= Firma ================= */
-let firmaInk=false;
+let firmaInk=false,firmaArchivo=null;
 function initFirma(){
   const c=$('firma');const ratio=window.devicePixelRatio||1;const w=c.clientWidth||400,h=c.clientHeight||140;
   c.width=w*ratio;c.height=h*ratio;const ctx=c.getContext('2d');ctx.scale(ratio,ratio);ctx.lineWidth=2.2;ctx.lineCap='round';ctx.lineJoin='round';ctx.strokeStyle='#14202a';
-  firmaInk=false;let dn=false;
+  firmaInk=false;firmaArchivo=null;let dn=false;
   const pos=e=>{const r=c.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
-  c.addEventListener('pointerdown',e=>{dn=true;try{c.setPointerCapture(e.pointerId)}catch(_){}const p=pos(e);ctx.beginPath();ctx.moveTo(p[0],p[1]);e.preventDefault()});
+  c.addEventListener('pointerdown',e=>{if(firmaArchivo){firmaArchivo=null;const pv=$('firma-prev');if(pv)pv.innerHTML=''}dn=true;try{c.setPointerCapture(e.pointerId)}catch(_){}const p=pos(e);ctx.beginPath();ctx.moveTo(p[0],p[1]);e.preventDefault()});
   c.addEventListener('pointermove',e=>{if(!dn)return;const p=pos(e);ctx.lineTo(p[0],p[1]);ctx.stroke();firmaInk=true;e.preventDefault()});
   ['pointerup','pointercancel','pointerleave'].forEach(t=>c.addEventListener(t,()=>{dn=false}));
 }
-function borrarFirma(){const c=$('firma');if(!c)return;c.getContext('2d').clearRect(0,0,c.width,c.height);firmaInk=false}
-function firmaData(){const c=$('firma');const o=document.createElement('canvas');const sc=Math.min(1,240/c.width);o.width=c.width*sc;o.height=c.height*sc;const x=o.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,o.width,o.height);x.drawImage(c,0,0,o.width,o.height);return o.toDataURL('image/jpeg',.7)}
+function borrarFirma(){const c=$('firma');if(c)c.getContext('2d').clearRect(0,0,c.width,c.height);firmaInk=false;firmaArchivo=null;const pv=$('firma-prev');if(pv)pv.innerHTML=''}
+function firmaData(){if(firmaArchivo)return firmaArchivo;const c=$('firma');const o=document.createElement('canvas');const sc=Math.min(1,240/c.width);o.width=c.width*sc;o.height=c.height*sc;const x=o.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,o.width,o.height);x.drawImage(c,0,0,o.width,o.height);return o.toDataURL('image/jpeg',.7)}
+
+/* Firma desde archivo: imagen PNG/JPG o primera página de un PDF; se recorta al trazo */
+let _pdfjs=null;
+function cargarPdfJs(){
+  if(window.pdfjsLib)return Promise.resolve(window.pdfjsLib);
+  if(_pdfjs)return _pdfjs;
+  _pdfjs=new Promise((ok,ko)=>{
+    const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js';sc.crossOrigin='anonymous';
+    sc.onload=()=>{window.pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';ok(window.pdfjsLib)};
+    sc.onerror=()=>{_pdfjs=null;ko(new Error('No se pudo cargar el lector de PDF. Revisa tu conexión o carga una imagen.'))};
+    document.head.appendChild(sc);
+  });
+  return _pdfjs;
+}
+function recortarFirma(src){
+  const k=Math.min(1,1600/Math.max(src.width,src.height));const w=Math.max(1,Math.round(src.width*k)),h=Math.max(1,Math.round(src.height*k));
+  const t=document.createElement('canvas');t.width=w;t.height=h;const x=t.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,w,h);x.drawImage(src,0,0,w,h);
+  const d=x.getImageData(0,0,w,h).data;let x0=w,y0=h,x1=-1,y1=-1;
+  for(let y=0;y<h;y++)for(let xx=0;xx<w;xx++){const i=(y*w+xx)*4;if(d[i]<235||d[i+1]<235||d[i+2]<235){if(xx<x0)x0=xx;if(xx>x1)x1=xx;if(y<y0)y0=y;if(y>y1)y1=y}}
+  if(x1<0)return null;
+  const pd=6;x0=Math.max(0,x0-pd);y0=Math.max(0,y0-pd);x1=Math.min(w-1,x1+pd);y1=Math.min(h-1,y1+pd);
+  const cw=x1-x0+1,ch=y1-y0+1,sc=Math.min(1,420/cw);
+  const o=document.createElement('canvas');o.width=Math.max(1,Math.round(cw*sc));o.height=Math.max(1,Math.round(ch*sc));const ox=o.getContext('2d');ox.fillStyle='#fff';ox.fillRect(0,0,o.width,o.height);ox.drawImage(t,x0,y0,cw,ch,0,0,o.width,o.height);
+  return o.toDataURL('image/jpeg',.85);
+}
+async function cargarFirmaArchivo(f){
+  if(!f)return;
+  if(f.size>8*1024*1024){setErr('err-aa','El archivo pesa más de 8 MB.');return}
+  const esPdf=f.type==='application/pdf'||/\.pdf$/i.test(f.name);
+  const esImg=/^image\/(png|jpe?g)$/.test(f.type);
+  if(!esPdf&&!esImg){setErr('err-aa','Formato no permitido. Usa PNG, JPG o PDF.');return}
+  setErr('err-aa','');const pv=$('firma-prev');if(pv)pv.innerHTML='<span class="tiny muted">Leyendo el archivo…</span>';
+  try{
+    let canvas;
+    if(esPdf){
+      const lib=await cargarPdfJs();
+      const pdf=await lib.getDocument({data:await f.arrayBuffer()}).promise;
+      const pg=await pdf.getPage(1);const v0=pg.getViewport({scale:1});const vp=pg.getViewport({scale:Math.min(3,1600/v0.width)});
+      canvas=document.createElement('canvas');canvas.width=Math.round(vp.width);canvas.height=Math.round(vp.height);
+      await pg.render({canvasContext:canvas.getContext('2d'),viewport:vp}).promise;
+    }else{
+      const url=URL.createObjectURL(f);
+      const im=await new Promise((ok,ko)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=()=>ko(new Error('No se pudo leer la imagen'));i.src=url});
+      canvas=document.createElement('canvas');canvas.width=im.width;canvas.height=im.height;canvas.getContext('2d').drawImage(im,0,0);URL.revokeObjectURL(url);
+    }
+    const data=recortarFirma(canvas);
+    if(!data){if(pv)pv.innerHTML='';setErr('err-aa','No se encontró ninguna firma en el archivo (parece estar en blanco).');return}
+    const c=$('firma');if(c)c.getContext('2d').clearRect(0,0,c.width,c.height);firmaInk=false;firmaArchivo=data;
+    if(pv)pv.innerHTML='<img src="'+data+'" alt="Firma cargada" style="height:70px;background:#fff;border:1px solid var(--line);border-radius:6px"><span class="tiny muted">Firma cargada desde el archivo. Si no se ve bien, bórrala y vuelve a cargarla.</span>';
+  }catch(e){console.error(e);if(pv)pv.innerHTML='';setErr('err-aa','No se pudo leer el archivo: '+(e.message||e))}
+}
 
 /* Imágenes reducidas para que quepan en el navegador */
 function leerImagenes(files,cb){[...files].slice(0,6).forEach(f=>{if(!f.type.startsWith('image/'))return;const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const sc=Math.min(1,480/Math.max(im.width,im.height));const c=document.createElement('canvas');c.width=im.width*sc;c.height=im.height*sc;c.getContext('2d').drawImage(im,0,0,c.width,c.height);cb(c.toDataURL('image/jpeg',.7))};im.onerror=()=>{};im.src=r.result};r.readAsDataURL(f)})}
@@ -1490,9 +1578,13 @@ document.addEventListener('click',e=>{
       I.R.it.filter(x=>x.kind==='reunion').forEach(x=>rows.push([x.fecha,x.titulo,x.ref?x.ref.creado:'No la subió',x.ref?ESTADO_ACTA[x.ref.estado||'por_validar'][1]:'']));
       csv('evaluacion_'+pid+'_'+mes+'.csv',rows);break;}
     case 'quitarFoto':{const l=listaFotos(el.dataset.k);l.splice(+el.dataset.i,1);refrescarFotos(el.dataset.k);toast('Foto quitada');break;}
-    case 'actasPdf':case 'actasCsv':{const as=D.actas.filter(a=>a.profId===el.dataset.p&&a.fecha.slice(0,7)===el.dataset.m).sort((a,b)=>a.fecha.localeCompare(b.fecha));if(!as.length)break;
-      if(d==='actasCsv'){const rows=[['Fecha','Objeto de la reunión','Lugar','Modalidad','Hora inicio','Hora fin','Asistentes','Fotos','Subida','Estado','Observación del supervisor']];as.forEach(a=>rows.push([a.fecha,a.objeto,a.lugar,a.modalidad,a.hi,a.hf,a.asistentes.length,a.fotos.length||a.nFotos||0,a.creado,ESTADO_ACTA[a.estado||'por_validar'][1],a.obs||'']));csv('actas_'+el.dataset.m+'_'+prof(el.dataset.p).nombre.replace(/\s+/g,'_')+'.csv',rows);break}
-      $('print').innerHTML=as.map((a,i)=>actaDoc(a).replace('class="acta-doc','class="acta-doc'+(i?' salto':''))).join('');toast('En la ventana de impresión elige "Guardar como PDF"');try{window.print()}catch(_){toast('Usa Ctrl+P para imprimir')}break;}
+    case 'actasPdf':case 'actasCsv':{const pid=el.dataset.p||'',mes=el.dataset.m,est=el.dataset.e||'';
+      const as=D.actas.filter(a=>(!pid||a.profId===pid)&&a.fecha.slice(0,7)===mes&&(!est||(a.estado||'por_validar')===est)).sort((a,b)=>prof(a.profId).nombre.localeCompare(prof(b.profId).nombre)||a.fecha.localeCompare(b.fecha));
+      if(!as.length){toast('No hay actas con esos filtros');break}
+      const quien=pid?prof(pid).nombre.replace(/\s+/g,'_'):'todos_los_profesores';
+      if(d==='actasCsv'){const rows=[['Profesor','Fecha','Objeto de la reunión','Lugar','Modalidad','Hora inicio','Hora fin','Asistentes','Fotos','Subida','Estado','Observación del supervisor']];as.forEach(a=>rows.push([prof(a.profId).nombre,a.fecha,a.objeto,a.lugar,a.modalidad,a.hi,a.hf,a.asistentes.length,a.fotos.length||a.nFotos||0,a.creado,ESTADO_ACTA[a.estado||'por_validar'][1],a.obs||'']));csv('actas_'+mes+'_'+quien+'.csv',rows);break}
+      const portada=pid?'':portadaActas(as,mes);
+      $('print').innerHTML=portada+as.map((a,i)=>actaDoc(a).replace('class="acta-doc','class="acta-doc'+((i||portada)?' salto':''))).join('');toast('En la ventana de impresión elige "Guardar como PDF"');try{window.print()}catch(_){toast('Usa Ctrl+P para imprimir')}break;}
     case 'verActa':S.actaVer=el.dataset.id;render();window.scrollTo(0,0);break;
     case 'volverActas':S.actaVer=null;render();volverScroll();break;
     case 'imprimir':{const a=D.actas.find(x=>x.id===el.dataset.id);$('print').innerHTML=actaDoc(a);try{window.print()}catch(_){toast('Usa Ctrl+P para imprimir')}break;}
@@ -1539,6 +1631,7 @@ document.addEventListener('change',e=>{
   if(t.dataset.asist){contarAsist();return}
   if(t.dataset.ad&&S.ad){S.ad[t.dataset.ad]=t.value;return}
   switch(t.id){
+    case 'aa-firma-file':cargarFirmaArchivo(t.files[0]);t.value='';return;
     case 'sel-prof':S.profId=t.value;S.gSel=null;S.ad=null;S.actaVer=null;S.as={g:'',f:''};render();return;
     case 'as-grupo':S.as={g:t.value,f:(pendientes([IX.g[t.value]])[0]||{}).f||HOY};S.asFotos=[];render();return;
     case 'as-fecha':if(t.value){S.as.f=t.value;render()}return;
@@ -1546,6 +1639,8 @@ document.addEventListener('change',e=>{
     case 'ad-fotos':leerImagenes(t.files,u=>{if(!S.ad)return;S.ad.fotos.push(u);refrescarFotos('ad')});t.value='';return;
     case 'doc-mes':S.docMes=t.value;S.docVer=null;render();return;
     case 'sdoc-mes':S.supDocMes=t.value;S.docVer=null;render();return;
+    case 'sact-prof':S.supAct.prof=t.value;render();return;
+    case 'sact-est':S.supAct.est=t.value;render();return;
     case 'f-prof':S.f.prof=t.value;render();return;
     case 'f-mod':S.f.mod=t.value;if(t.value&&S.f.centro&&CENTROS[S.f.centro]!==t.value)S.f.centro='';render();return;
     case 'f-centro':S.f.centro=t.value;render();return;
@@ -1616,6 +1711,7 @@ document.addEventListener('submit',e=>{
     const v=id=>$(id).value.trim();
     if(!v('in-nombre')||!v('in-doc')||!v('in-edad')){setErr('err-ins','Completa nombre, número de documento y edad.');return}
     if(v('in-doc').length<5){setErr('err-ins','El número de documento parece incompleto.');return}
+    if(!/^3\d{9}$/.test(v('in-tel'))){setErr('err-ins','El celular es obligatorio: 10 dígitos y debe empezar por 3 (ej. 3001234567).');$('in-tel').focus();return}
     if(!$('in-hab').checked){setErr('err-ins','No se puede inscribir sin la autorización de tratamiento de datos.');return}
     if(D.beneficiarios.some(b=>!b.retirado&&b.doc===v('in-doc')&&b.grupoId===S.gSel)){setErr('err-ins','Esa persona ya está inscrita en el grupo.');return}
     D.beneficiarios.push({id:uid('b'),grupoId:S.gSel,nombre:v('in-nombre'),tipoDoc:v('in-tipo'),doc:v('in-doc'),edad:+v('in-edad'),sexo:v('in-sexo'),barrio:v('in-barrio'),tel:v('in-tel'),habeas:true,fechaIns:HOY});
