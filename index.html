@@ -478,6 +478,44 @@ async function subirDocStorage(file,profId,mes){
   if(error)throw error;
   return path;
 }
+/* Fotos: se guardan como archivos en el almacén privado (docs/<profesor>/fotos/<id>.jpg) y en la base queda solo la ruta.
+   Las fotos antiguas (imagen incrustada en la base) se siguen viendo igual. */
+const FURL={}; /* rutas de fotos -> enlace temporal firmado */
+const RUTA_FOTO=/^docs\/[A-Za-z0-9_-]+\/fotos\/[A-Za-z0-9._-]+$/;
+async function subirFotos(lista,profId){
+  if(!sb||!profId)return lista;
+  const out=[];
+  for(const u of lista){
+    if(typeof u!=='string'||!u.startsWith('data:image/')){out.push(u);continue}
+    try{
+      const blob=await (await fetch(u)).blob();
+      const path='docs/'+profId+'/fotos/'+Date.now().toString(36)+Math.random().toString(36).slice(2,8)+'.jpg';
+      const {error}=await sb.storage.from('actas').upload(path,blob,{contentType:'image/jpeg',upsert:false});
+      if(error)throw error;
+      out.push(path);
+    }catch(err){console.error('Foto no subida; se guarda dentro del registro:',err);out.push(u)}
+  }
+  return out;
+}
+function fotoImg(u,alt){
+  u=String(u==null?'':u).trim();
+  if(RUTA_FOTO.test(u)){const c=FURL[u];return `<img data-foto="${esc(u)}" ${c&&c.exp>Date.now()?'src="'+esc(c.url)+'" ':''}alt="${esc(alt)}">`}
+  return `<img src="${urlSegura(u)}" alt="${esc(alt)}">`;
+}
+async function resolverFotos(raiz){
+  if(!sb||!raiz)return;
+  const imgs=[...raiz.querySelectorAll('img[data-foto]:not([src])')];
+  if(!imgs.length)return;
+  const falta=[...new Set(imgs.map(i=>i.dataset.foto))].filter(p=>!(FURL[p]&&FURL[p].exp>Date.now()));
+  if(falta.length){
+    try{
+      const {data,error}=await sb.storage.from('actas').createSignedUrls(falta,3600);
+      if(error)throw error;
+      (data||[]).forEach(r=>{if(r.signedUrl&&!r.error)FURL[r.path]={url:r.signedUrl,exp:Date.now()+3300000}});
+    }catch(err){console.error('No se pudieron abrir las fotos:',err);return}
+  }
+  imgs.forEach(i=>{const c=FURL[i.dataset.foto];if(c&&i.isConnected&&!i.getAttribute('src'))i.src=c.url});
+}
 
 /* ---------------- Sesión (Supabase Auth) y administración de usuarios ---------------- */
 async function firmarDoc(id){
@@ -515,7 +553,7 @@ async function cerrarSesion(manual){
   S.data=emptyData();SNAP={};cloudReady=false;S.perfiles=[];S.ultimoCreado=null;
   S.ad=null;S.actaVer=null;S.gSel=null;S.sesSel=null;S.docVer=null;S.cambClave=false;S.recup=false;S.olvido=false;S.as={g:'',f:''};
   try{localStorage.removeItem(LS)}catch(_){}
-  Object.keys(URLS).forEach(k=>delete URLS[k]);
+  Object.keys(URLS).forEach(k=>delete URLS[k]);Object.keys(FURL).forEach(k=>delete FURL[k]);
   setCloudStatus('Sesión cerrada',false);
   render();window.scrollTo(0,0);
   toast(manual?'Sesión cerrada':'Tu sesión terminó. Inicia sesión de nuevo.');
@@ -570,8 +608,8 @@ function pendientes(gs){const out=[];gs.forEach(g=>{if(!g.activo)return;const li
 
 /* Miniaturas con botón para quitar una foto mal cargada (sin redibujar el resto del formulario) */
 const listaFotos=k=>k==='as'?S.asFotos:(S.ad?S.ad.fotos:[]);
-function thumbsEdit(k){const l=listaFotos(k);const q=k==='as'?'la sesión':'la reunión';return l.map((u,i)=>`<span class="thumb"><img src="${urlSegura(u)}" alt="Foto ${i+1} de ${q}"><button type="button" id="qf-${k}-${i}" data-do="quitarFoto" data-k="${k}" data-i="${i}" title="Quitar esta foto" aria-label="Quitar foto ${i+1}">×</button></span>`).join('')}
-function refrescarFotos(k){const th=$(k+'-thumbs');if(th)th.innerHTML=thumbsEdit(k)}
+function thumbsEdit(k){const l=listaFotos(k);const q=k==='as'?'la sesión':'la reunión';return l.map((u,i)=>`<span class="thumb">${fotoImg(u,'Foto '+(i+1)+' de '+q)}<button type="button" id="qf-${k}-${i}" data-do="quitarFoto" data-k="${k}" data-i="${i}" title="Quitar esta foto" aria-label="Quitar foto ${i+1}">×</button></span>`).join('')}
+function refrescarFotos(k){const th=$(k+'-thumbs');if(th){th.innerHTML=thumbsEdit(k);resolverFotos(th)}}
 /* Agrega al acta el asistente que se está llenando. Devuelve el error, o '' si quedó agregado */
 function agregarAsis(){
   const v=id=>$(id).value.trim();let err='';
@@ -654,6 +692,7 @@ function render(){
   $('app').innerHTML=v();
   if($('firma'))initFirma();
   if($('mapa-loc'))initMapa();
+  resolverFotos($('app'));
 }
 function vCambClave(){
   return `${S.recup?'':'<div class="row"><button type="button" class="btn link" id="clave-volver" data-do="cambClaveCerrar">← Volver</button></div>'}
@@ -918,6 +957,7 @@ function listaAsistActa(){
 /* Imprime esperando a que todas las imágenes (firmas, fotos) estén cargadas, o salen en blanco en el PDF */
 async function imprimirHtml(html){
   const pr=$('print');pr.innerHTML=html;
+  await resolverFotos(pr);
   const imgs=[...pr.querySelectorAll('img')];
   await Promise.all(imgs.map(im=>{
     const listo=im.decode?im.decode().catch(()=>{}):new Promise(r=>{if(im.complete)r();else{im.onload=im.onerror=r}});
@@ -941,7 +981,7 @@ function actaDoc(a){
   <table style="margin-top:-1px"><thead><tr><th>Tipo de documento</th><th>Número de documento de identificación</th><th>Nombres y apellidos (jurídico o legal)</th><th>Nombre identitario</th><th>Entidad</th><th>Dependencia</th><th>Cargo</th><th>Tipo de vinculación</th><th>Correo electrónico / teléfono de contacto</th><th>Firma</th></tr></thead><tbody>${filas}${vacias}</tbody></table>
   <div class="consent">${CONSENT}</div>
   ${a.geo?`<p style="margin-top:6px;font-size:9px;color:#444">Ubicación registrada: ${a.geo.lat.toFixed(5)}, ${a.geo.lng.toFixed(5)}${a.geo.prec!=null?' (±'+Math.round(a.geo.prec)+' m)':''}${a.geo.dist!=null?' · a '+fmtDist(a.geo.dist)+' del escenario':''} · Registrada por ${esc(prof(a.profId).nombre)} el ${fmt(a.creado)}</p>`:''}
-  ${a.fotos.length?`<div class="fotos">${a.fotos.map(u=>`<img src="${urlSegura(u)}" alt="Foto de la reunión">`).join('')}</div>`:a.nFotos?`<p style="font-size:9px;color:#444;margin-top:4px">${a.nFotos} fotos adjuntas (en la demo no se muestran las de ejemplo)</p>`:''}
+  ${a.fotos.length?`<div class="fotos">${a.fotos.map(u=>fotoImg(u,'Foto de la reunión')).join('')}</div>`:a.nFotos?`<p style="font-size:9px;color:#444;margin-top:4px">${a.nFotos} fotos adjuntas (en la demo no se muestran las de ejemplo)</p>`:''}
   </div>`;
 }
 function vActaDoc(id,volver){
@@ -1243,7 +1283,7 @@ function vSesionDet(s){
       <div class="tablebox"><table><thead><tr><th>Nombre</th><th>Documento</th><th class="num">Edad</th><th>Asistió</th></tr></thead><tbody>
       ${ins.map(b=>{const no=s.aus.includes(b.id);return `<tr><td>${esc(b.nombre)}</td><td>${esc(b.tipoDoc)} ${esc(b.doc)}</td><td class="num">${b.edad}</td><td>${no?'<span class="pill rojo">No</span>':'<span class="pill verde">Sí</span>'}</td></tr>`}).join('')}
       </tbody></table></div>
-      <h4>Fotos</h4><div class="thumbs">${s.img&&s.img.length?s.img.map(u=>`<img src="${urlSegura(u)}" alt="Foto de la sesión">`).join(''):Array.from({length:s.fotos||0},(_,i)=>`<div class="thumb-ph">Foto ${i+1}</div>`).join('')||'<span class="small muted">Sin fotos.</span>'}</div>
+      <h4>Fotos</h4><div class="thumbs">${s.img&&s.img.length?s.img.map(u=>fotoImg(u,'Foto de la sesión')).join(''):Array.from({length:s.fotos||0},(_,i)=>`<div class="thumb-ph">Foto ${i+1}</div>`).join('')||'<span class="small muted">Sin fotos.</span>'}</div>
     </section>
     <section class="panel"><header><h3>Acompañamiento del supervisor</h3>${acompPill(s)}</header>
       ${ac.estado!=='pendiente'?`<div class="tablebox"><table><tbody>${CRITERIOS.map(c=>`<tr><td>${c}</td><td>${NOTAS[(ac.notas||{})[c]]||'—'}</td></tr>`).join('')}</tbody></table></div>${ac.obs?`<p class="small"><b>Observación:</b> ${esc(ac.obs)}</p>`:''}<p class="tiny muted">Revisado el ${fmt(ac.fecha||HOY)}</p>`:
@@ -1705,7 +1745,12 @@ document.addEventListener('click',e=>{
       const nov=$('as-nov').checked?($('as-novtxt').value.trim()||'Novedad sin descripción'):'';
       const s={id:uid('s'),grupoId:g.id,fecha:f,tipo:$('as-tipo').value,tema:$('as-tema').value.trim()||'Sin tema registrado',aus,n:m.length,a:m.length-aus.length,reg:HOY,novedad:nov,fotos:S.asFotos.length,img:S.asFotos.slice(),acomp:{estado:'pendiente'}};
       {const {key,...gg}=geo;gg.dist=distM(gg,ESC[g.escenarioId]);s.geo=gg}
-      D.sesiones.push(s);save();const x=sem(f,HOY);S.asFotos=[];S.asGeo=null;S.as={g:'',f:''};go('inicio');toast('Asistencia guardada: '+s.a+' de '+s.n+' · '+x.t);break;}
+      const bG=$('as-guardar');if(bG)bG.disabled=true;
+      (async()=>{
+        s.img=await subirFotos(s.img,S.profId);
+        D.sesiones.push(s);save();const x=sem(f,HOY);S.asFotos=[];S.asGeo=null;S.as={g:'',f:''};go('inicio');toast('Asistencia guardada: '+s.a+' de '+s.n+' · '+x.t);
+      })();
+      break;}
     case 'toggleCrear':S.crearGrupo=!S.crearGrupo;render();break;
     case 'abrirGrupo':S.gSel=el.dataset.id;S.confirmInh=false;render();window.scrollTo(0,0);break;
     case 'volverGrupos':S.gSel=null;S.confirmInh=false;render();volverScroll();break;
@@ -1736,10 +1781,15 @@ document.addEventListener('click',e=>{
       {const r=refActa(a);if(r)a.geo.dist=distM(a.geo,r);else delete a.geo.dist}
       if(!geoOk(a.geo)&&(a.modalidad==='Presencial'||a.modalidad==='Mixta')){setErr('err-acta',MSG_FUERA(a.geo)+' Si la reunión fue virtual o telefónica, cambia la modalidad.');return}
       const copia=JSON.parse(JSON.stringify(a));delete copia.obsPrev;
-      let acta;
-      if(a.editId){acta=D.actas.find(x=>x.id===a.editId);delete copia.editId;Object.assign(acta,copia,{creado:HOY,estado:'por_validar',obs:'',fechaVal:'',nFotos:a.fotos.length||acta.nFotos||0})}
-      else{delete copia.editId;acta=Object.assign({id:uid('a'),profId:S.profId,creado:HOY,nFotos:a.fotos.length,estado:'por_validar',obs:'',fechaVal:''},copia);D.actas.push(acta)}
-      save();S.ad=null;S.actaVer=acta.id;render();window.scrollTo(0,0);toast(a.editId?'Acta corregida y enviada a revisión':'Acta guardada y enviada a revisión');break;}
+      const bA=$('acta-guardar');if(bA)bA.disabled=true;
+      (async()=>{
+        copia.fotos=await subirFotos(copia.fotos||[],S.profId);
+        let acta;
+        if(a.editId){acta=D.actas.find(x=>x.id===a.editId);delete copia.editId;Object.assign(acta,copia,{creado:HOY,estado:'por_validar',obs:'',fechaVal:'',nFotos:a.fotos.length||acta.nFotos||0})}
+        else{delete copia.editId;acta=Object.assign({id:uid('a'),profId:S.profId,creado:HOY,nFotos:a.fotos.length,estado:'por_validar',obs:'',fechaVal:''},copia);D.actas.push(acta)}
+        save();S.ad=null;S.actaVer=acta.id;render();window.scrollTo(0,0);toast(a.editId?'Acta corregida y enviada a revisión':'Acta guardada y enviada a revisión');
+      })();
+      break;}
     case 'subirActa':{const t=D.tareas.find(x=>x.id===el.dataset.t);S.ad=nuevaActa(t);render();window.scrollTo(0,0);break;}
     case 'corregirActa':{const a=D.actas.find(x=>x.id===el.dataset.id);S.ad=Object.assign(JSON.parse(JSON.stringify(a)),{editId:a.id,obsPrev:a.obs,geo:null});render();window.scrollTo(0,0);break;}
     case 'copiarCred':{if(S.ultimoCreado){const txt=mensajeCredenciales(S.ultimoCreado);try{navigator.clipboard.writeText(txt).then(()=>toast('Mensaje copiado al portapapeles'),()=>toast('No se pudo copiar'))}catch(_){toast('No se pudo copiar')}}break;}
