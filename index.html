@@ -219,7 +219,7 @@ tr.tot td{font-weight:700;background:var(--surface-2,rgba(0,0,0,.03))}
 }
 @media (prefers-reduced-motion:no-preference){.card,.btn{transition:border-color .15s}}
 </style>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js" crossorigin="anonymous"></script>
 </head>
 <body>
 <header class="top">
@@ -257,6 +257,8 @@ const nf=n=>Number(n||0).toLocaleString('es-CO');
 const pct=(a,b)=>b?Math.round(a*100/b):0;
 const diffDias=(a,b)=>Math.round((parse(b)-parse(a))/864e5);
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+/* Solo deja pasar imágenes en data:image, blob: o https: (evita javascript: y atributos inyectados) */
+function urlSegura(u){u=String(u==null?'':u).trim();return /^(data:image\/(png|jpe?g|webp|gif);base64,|blob:|https:\/\/)/i.test(u)?esc(u):''}
 let _u=0;const uid=p=>(p||'x')+Date.now().toString(36)+(_u++).toString(36);
 
 const CENTROS={'Fútbol':'Pelota','Baloncesto':'Pelota','Voleibol':'Pelota','Patinaje':'Tiempo y marca','Atletismo':'Tiempo y marca','Taekwondo':'Combate','Boxeo':'Combate','Ajedrez':'Arte y precisión','Tenis de mesa':'Raqueta','Ultimate':'Deportes alternativos'};
@@ -363,7 +365,7 @@ function load(){try{const t=localStorage.getItem(LS);if(t){const d=JSON.parse(t)
 function save(){
   try{localStorage.setItem(LS,JSON.stringify(S.data))}
   catch(e){try{localStorage.setItem(LS,JSON.stringify(S.data,(k,v)=>(k==='firma'||k==='fotos'||k==='img')&&v?(Array.isArray(v)?[]:null):v))}catch(e2){}}
-  if(cloudReady) syncToSupabase();
+  return cloudReady?syncToSupabase():Promise.resolve();
 }
 
 /* ---------------- Sincronización con Supabase ---------------- */
@@ -462,6 +464,32 @@ async function subirDocStorage(file,profId,mes){
   return data.publicUrl;
 }
 
+/* ---------------- Contraseñas (PBKDF2) y correo de credenciales ---------------- */
+const PBKDF2_ITER=100000;
+const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
+function nuevaSal(){const a=new Uint8Array(16);crypto.getRandomValues(a);return hex(a)}
+async function hashClave(clave,sal){
+  const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(clave),'PBKDF2',false,['deriveBits']);
+  const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:new TextEncoder().encode(sal),iterations:PBKDF2_ITER},k,256);
+  return hex(bits);
+}
+function igualSeguro(a,b){a=String(a);b=String(b);if(a.length!==b.length)return false;let r=0;for(let i=0;i<a.length;i++)r|=a.charCodeAt(i)^b.charCodeAt(i);return r===0}
+/* Llama a la Edge Function "enviar-credenciales". La función lee el usuario en la base,
+   comprueba que la contraseña coincide con el hash guardado y envía el correo. */
+async function enviarCredenciales(u){
+  if(!sb)throw new Error('Sin conexión con Supabase');
+  const {data,error}=await sb.functions.invoke('enviar-credenciales',{body:{id:u.id,clave:u.clave}});
+  if(error){let msg=error.message;try{const j=await error.context.json();if(j&&j.error)msg=j.error}catch(_){}throw new Error(msg)}
+  if(!data||!data.ok)throw new Error((data&&data.error)||'Respuesta inesperada del servidor');
+  return data;
+}
+function marcarCorreo(estado,detalle){if(!S.ultimoCreado)return;S.ultimoCreado.correoEstado=estado;S.ultimoCreado.correoDetalle=detalle||'';if(S.tab==='usuarios')render()}
+async function despacharCorreo(){
+  const u=S.ultimoCreado;if(!u)return;marcarCorreo('enviando');
+  try{await enviarCredenciales(u);marcarCorreo('enviado');toast('Correo de credenciales enviado a '+u.correo)}
+  catch(err){console.error('Correo de credenciales:',err);marcarCorreo('error',err.message||String(err));toast('No se pudo enviar el correo automático')}
+}
+
 /* ---------------- Estado e índices ---------------- */
 const S={data:load(),role:'profesor',tab:'inicio',profId:'p1',
   gSel:null,crearGrupo:false,confirmInh:false,
@@ -503,7 +531,7 @@ function pendientes(gs){const out=[];gs.forEach(g=>{if(!g.activo)return;const li
 
 /* Miniaturas con botón para quitar una foto mal cargada (sin redibujar el resto del formulario) */
 const listaFotos=k=>k==='as'?S.asFotos:(S.ad?S.ad.fotos:[]);
-function thumbsEdit(k){const l=listaFotos(k);const q=k==='as'?'la sesión':'la reunión';return l.map((u,i)=>`<span class="thumb"><img src="${u}" alt="Foto ${i+1} de ${q}"><button type="button" id="qf-${k}-${i}" data-do="quitarFoto" data-k="${k}" data-i="${i}" title="Quitar esta foto" aria-label="Quitar foto ${i+1}">×</button></span>`).join('')}
+function thumbsEdit(k){const l=listaFotos(k);const q=k==='as'?'la sesión':'la reunión';return l.map((u,i)=>`<span class="thumb"><img src="${urlSegura(u)}" alt="Foto ${i+1} de ${q}"><button type="button" id="qf-${k}-${i}" data-do="quitarFoto" data-k="${k}" data-i="${i}" title="Quitar esta foto" aria-label="Quitar foto ${i+1}">×</button></span>`).join('')}
 function refrescarFotos(k){const th=$(k+'-thumbs');if(th)th.innerHTML=thumbsEdit(k)}
 /* Agrega al acta el asistente que se está llenando. Devuelve el error, o '' si quedó agregado */
 function agregarAsis(){
@@ -537,7 +565,6 @@ function renderTabs(){
   $('tabs').innerHTML=TABS[S.role].map(([k,l])=>`<button type="button" id="tab-${k}" data-tab="${k}" ${S.tab===k?'aria-current="page"':''}>${l}${k==='asistencia'?badge:''}</button>`).join('');
 }
 /* ---------------- Inicio de sesión ---------------- */
-const USERS={profesor:{clave:'demo2026',role:'profesor',profId:'p1'},supervisor:{clave:'demo2026',role:'supervisor',nombre:'Supervisor del programa'}};
 function guardarSesion(){try{S.user?sessionStorage.setItem(LS+'-sesion',JSON.stringify(S.user)):sessionStorage.removeItem(LS+'-sesion')}catch(e){}}
 function leerSesion(){try{const u=JSON.parse(sessionStorage.getItem(LS+'-sesion')||'null');if(u&&u.role){S.user=u;S.role=u.role;if(u.profId)S.profId=u.profId;S.tab=u.role==='profesor'?'inicio':'dashboard'}}catch(e){}}
 function nombreUsuario(){return S.user.role==='profesor'?prof(S.user.profId).nombre:S.user.nombre}
@@ -791,11 +818,11 @@ function geoHtml(g){return g?`<code class="small">${g.lat.toFixed(5)}, ${g.lng.t
 function listaAsistActa(){
   const as=S.ad.asistentes;
   if(!as.length)return '<p class="muted small">Todavía no hay asistentes en el acta.</p>';
-  return `<div class="tablebox"><table><thead><tr><th>#</th><th>Documento</th><th>Nombre</th><th>Entidad</th><th>Contacto</th><th>Firma</th><th></th></tr></thead><tbody>${as.map((x,i)=>`<tr><td>${i+1}</td><td>${esc(x.tipoDoc)} ${esc(x.doc)}</td><td>${esc(x.nombre)}${x.identitario?' <span class="tiny muted">('+esc(x.identitario)+')</span>':''}</td><td>${esc(x.entidad)}</td><td>${esc(x.contacto)}</td><td>${x.firma?`<img src="${x.firma}" alt="Firma" style="height:28px;background:#fff;border-radius:4px">`:''}</td><td><button type="button" class="btn link" style="color:var(--bad)" id="qa-${i}" data-do="quitarAsistente" data-i="${i}">Quitar</button></td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="tablebox"><table><thead><tr><th>#</th><th>Documento</th><th>Nombre</th><th>Entidad</th><th>Contacto</th><th>Firma</th><th></th></tr></thead><tbody>${as.map((x,i)=>`<tr><td>${i+1}</td><td>${esc(x.tipoDoc)} ${esc(x.doc)}</td><td>${esc(x.nombre)}${x.identitario?' <span class="tiny muted">('+esc(x.identitario)+')</span>':''}</td><td>${esc(x.entidad)}</td><td>${esc(x.contacto)}</td><td>${x.firma?`<img src="${urlSegura(x.firma)}" alt="Firma" style="height:28px;background:#fff;border-radius:4px">`:''}</td><td><button type="button" class="btn link" style="color:var(--bad)" id="qa-${i}" data-do="quitarAsistente" data-i="${i}">Quitar</button></td></tr>`).join('')}</tbody></table></div>`;
 }
 function actaDoc(a){
   const mod=m=>(a.modalidad===m?'<b>X</b>':'&nbsp;&nbsp;')+' '+m;
-  const filas=a.asistentes.map((x,i)=>`<tr><td>${esc(x.tipoDoc)}</td><td>${esc(x.doc)}</td><td>${esc(x.nombre)}</td><td>${esc(x.identitario||'')}</td><td>${esc(x.entidad)}</td><td>${esc(x.dependencia)}</td><td>${esc(x.cargo)}</td><td>${esc(x.vinc)}</td><td>${esc(x.contacto)}</td><td style="width:130px;text-align:center">${x.firma?`<img class="firma" src="${x.firma}" alt="Firma">`:x.firmado?'<i style="color:#555">Firmado en pantalla</i>':''}</td></tr>`).join('');
+  const filas=a.asistentes.map((x,i)=>`<tr><td>${esc(x.tipoDoc)}</td><td>${esc(x.doc)}</td><td>${esc(x.nombre)}</td><td>${esc(x.identitario||'')}</td><td>${esc(x.entidad)}</td><td>${esc(x.dependencia)}</td><td>${esc(x.cargo)}</td><td>${esc(x.vinc)}</td><td>${esc(x.contacto)}</td><td style="width:130px;text-align:center">${x.firma?`<img class="firma" src="${urlSegura(x.firma)}" alt="Firma">`:x.firmado?'<i style="color:#555">Firmado en pantalla</i>':''}</td></tr>`).join('');
   const vacias=Array.from({length:Math.max(0,6-a.asistentes.length)},()=>'<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>').join('');
   return `<div class="acta-doc">
   <table><tr><td style="width:160px"><div class="logo-ph">Logo de la entidad</div></td><td class="tit">EVIDENCIA DE REUNIÓN</td><td class="cod">Código: ____<br>Versión: ____<br>Vigencia: ____</td></tr></table>
@@ -808,7 +835,7 @@ function actaDoc(a){
   <table style="margin-top:-1px"><thead><tr><th>Tipo de documento</th><th>Número de documento de identificación</th><th>Nombres y apellidos (jurídico o legal)</th><th>Nombre identitario</th><th>Entidad</th><th>Dependencia</th><th>Cargo</th><th>Tipo de vinculación</th><th>Correo electrónico / teléfono de contacto</th><th>Firma</th></tr></thead><tbody>${filas}${vacias}</tbody></table>
   <div class="consent">${CONSENT}</div>
   ${a.geo?`<p style="margin-top:6px;font-size:9px;color:#444">Ubicación registrada: ${a.geo.lat.toFixed(5)}, ${a.geo.lng.toFixed(5)} · Registrada por ${esc(prof(a.profId).nombre)} el ${fmt(a.creado)}</p>`:''}
-  ${a.fotos.length?`<div class="fotos">${a.fotos.map(u=>`<img src="${u}" alt="Foto de la reunión">`).join('')}</div>`:a.nFotos?`<p style="font-size:9px;color:#444;margin-top:4px">${a.nFotos} fotos adjuntas (en la demo no se muestran las de ejemplo)</p>`:''}
+  ${a.fotos.length?`<div class="fotos">${a.fotos.map(u=>`<img src="${urlSegura(u)}" alt="Foto de la reunión">`).join('')}</div>`:a.nFotos?`<p style="font-size:9px;color:#444;margin-top:4px">${a.nFotos} fotos adjuntas (en la demo no se muestran las de ejemplo)</p>`:''}
   </div>`;
 }
 function vActaDoc(id,volver){
@@ -871,8 +898,8 @@ const btnVer=(doAttr,id,txt,extra)=>`<button type="button" class="btn sm" id="${
 function visorDoc(){
   const d=S.docVer&&S.data.documentos.find(x=>x.id===S.docVer);if(!d)return '';
   const p=prof(d.profId);const u=URLS[d.id]||(d.url?{url:d.url,tipo:d.mime||''}:null);let cuerpo;
-  if(u&&u.tipo.startsWith('image/'))cuerpo=`<img src="${u.url}" alt="${esc(d.nombre)}" style="max-width:100%;display:block;margin:0 auto;border-radius:6px">`;
-  else if(u&&u.tipo==='application/pdf')cuerpo=`<iframe class="visor-frame" src="${u.url}" title="${esc(d.nombre)}"></iframe>`;
+  if(u&&u.tipo.startsWith('image/'))cuerpo=`<img src="${urlSegura(u.url)}" alt="${esc(d.nombre)}" style="max-width:100%;display:block;margin:0 auto;border-radius:6px">`;
+  else if(u&&u.tipo==='application/pdf')cuerpo=`<iframe class="visor-frame" sandbox="allow-same-origin allow-downloads" src="${urlSegura(u.url)}" title="${esc(d.nombre)}"></iframe>`;
   else{const ts=d.tipo==='Plan mensual'?S.data.tareas.filter(t=>t.profId===d.profId&&t.fecha.slice(0,7)===d.mes).sort((a,b)=>a.fecha.localeCompare(b.fecha)):[];
     cuerpo=`<div class="visor-pag"><p class="tiny" style="color:#666;margin:0">Programa Escuelas Deportivas</p><h4>${esc(d.tipo)} · ${mesLabel(d.mes)}</h4><p class="small" style="margin:0">Profesor: <b>${esc(p.nombre)}</b> · Centros de interés: ${esc(p.centros.join(', '))}</p>
       ${ts.length?`<table><thead><tr><th>Fecha</th><th>Actividad</th><th>Descripción</th><th>Lugar</th></tr></thead><tbody>${ts.map(t=>`<tr><td>${fmtC(t.fecha)}</td><td>${esc(t.tipo)}</td><td>${esc(t.titulo)}</td><td>${esc(t.lugar)}</td></tr>`).join('')}</tbody></table>`:'<p class="small" style="color:#666;margin-top:14px">[Contenido del documento]</p>'}
@@ -999,7 +1026,7 @@ function vSesionDet(s){
       <div class="tablebox"><table><thead><tr><th>Nombre</th><th>Documento</th><th class="num">Edad</th><th>Asistió</th></tr></thead><tbody>
       ${ins.map(b=>{const no=s.aus.includes(b.id);return `<tr><td>${esc(b.nombre)}</td><td>${esc(b.tipoDoc)} ${esc(b.doc)}</td><td class="num">${b.edad}</td><td>${no?'<span class="pill rojo">No</span>':'<span class="pill verde">Sí</span>'}</td></tr>`}).join('')}
       </tbody></table></div>
-      <h4>Fotos</h4><div class="thumbs">${s.img&&s.img.length?s.img.map(u=>`<img src="${u}" alt="Foto de la sesión">`).join(''):Array.from({length:s.fotos||0},(_,i)=>`<div class="thumb-ph">Foto ${i+1}</div>`).join('')||'<span class="small muted">Sin fotos.</span>'}</div>
+      <h4>Fotos</h4><div class="thumbs">${s.img&&s.img.length?s.img.map(u=>`<img src="${urlSegura(u)}" alt="Foto de la sesión">`).join(''):Array.from({length:s.fotos||0},(_,i)=>`<div class="thumb-ph">Foto ${i+1}</div>`).join('')||'<span class="small muted">Sin fotos.</span>'}</div>
     </section>
     <section class="panel"><header><h3>Acompañamiento del supervisor</h3>${acompPill(s)}</header>
       ${ac.estado!=='pendiente'?`<div class="tablebox"><table><tbody>${CRITERIOS.map(c=>`<tr><td>${c}</td><td>${NOTAS[(ac.notas||{})[c]]||'—'}</td></tr>`).join('')}</tbody></table></div>${ac.obs?`<p class="small"><b>Observación:</b> ${esc(ac.obs)}</p>`:''}<p class="tiny muted">Revisado el ${fmt(ac.fecha||HOY)}</p>`:
@@ -1289,11 +1316,13 @@ function vUsuarios(){
   const ult=S.ultimoCreado;
   const mailto=ult?`mailto:${encodeURIComponent(ult.correo)}?subject=${encodeURIComponent('Tus credenciales · Seguimiento Escuelas Deportivas')}&body=${encodeURIComponent(mensajeCredenciales(ult))}`:'';
   return `<div class="row between"><div><h2>Gestión de usuarios</h2><p class="muted small">Solo el supervisor/administrador puede crear, consultar o eliminar cuentas.</p></div><span class="pill azul">${us.length} cuenta${us.length===1?'':'s'} registrada${us.length===1?'':'s'}</span></div>
-  ${ult?`<section class="panel" style="border-color:var(--ok);background:var(--ok-soft)">
-    <div class="row between"><div><h3 style="color:var(--ok)">✓ Usuario creado: ${esc(ult.nombre)}</h3><p class="small">Correo: <b>${esc(ult.correo)}</b> · Usuario: <code>${esc(ult.usuario)}</code> · Contraseña: <code>${esc(ult.clave)}</code></p></div>
-    <div class="row"><a class="btn ok" href="${mailto}">✉ Enviar correo</a><button type="button" class="btn" data-do="copiarCred">Copiar mensaje</button><button type="button" class="btn link" data-do="cerrarCred">Cerrar</button></div></div>
-    <p class="tiny muted">Al hacer clic en <b>Enviar correo</b> se abre tu correo (Gmail/Outlook) con el usuario y la contraseña ya escritos, listo para enviar.</p>
-  </section>`:''}
+  ${ult?(()=>{const est=ult.correoEstado;
+    const linea=est==='enviado'?`<span class="pill dot verde">Correo enviado a ${esc(ult.correo)}</span>`:est==='enviando'?'<span class="pill azul">Enviando correo…</span>':est==='error'?`<span class="pill dot rojo">No se envió el correo</span> <span class="tiny" style="color:var(--bad)">${esc(ult.correoDetalle)}</span>`:'';
+    return `<section class="panel" style="border-color:var(--ok);background:var(--ok-soft)">
+    <div class="row between"><div><h3 style="color:var(--ok)">✓ Usuario creado: ${esc(ult.nombre)}</h3><p class="small">Correo: <b>${esc(ult.correo)}</b> · Usuario: <code>${esc(ult.usuario)}</code> · Contraseña: <code>${esc(ult.clave)}</code></p><div class="row" style="margin-top:6px">${linea}</div></div>
+    <div class="row">${est==='error'?`<button type="button" class="btn ok" data-do="reenviarCred">↻ Reintentar envío</button><a class="btn" href="${mailto}">✉ Enviar desde mi correo</a>`:''}<button type="button" class="btn" data-do="copiarCred">Copiar mensaje</button><button type="button" class="btn link" data-do="cerrarCred">Cerrar</button></div></div>
+    <p class="tiny muted">La contraseña solo se muestra ahora: en la base queda guardada cifrada (hash) y no se puede volver a consultar.${est==='error'?' Si el envío automático falla, usa <b>Enviar desde mi correo</b>.':''}</p>
+  </section>`})():''}
   <section class="panel"><header><h3>Crear nuevo usuario</h3></header>
     <form class="form" id="f-admin-user" novalidate>
       <div class="field"><label class="lbl" for="au-nombre">Nombre completo</label><input type="text" id="au-nombre" placeholder="Ej. Laura Méndez" required></div>
@@ -1354,8 +1383,7 @@ document.addEventListener('click',e=>{
   if(ABRE.includes(d))pilaScroll.push(window.scrollY);
   switch(d){
     case 'syncNow':loadFromSupabase(true);break;
-    case 'reset':S.data=seed();reindex();initEval();save();S.ad=null;S.as={g:'',f:''};go(S.role==='profesor'?'inicio':'dashboard');toast('Datos de ejemplo restablecidos en Supabase');break;
-    case 'logout':S.user=null;S.ad=null;S.actaVer=null;S.gSel=null;S.sesSel=null;S.as={g:'',f:''};guardarSesion();render();window.scrollTo(0,0);toast('Sesión cerrada');break;
+    case 'logout':try{localStorage.removeItem(LS)}catch(_){}S.user=null;S.ad=null;S.actaVer=null;S.gSel=null;S.sesSel=null;S.as={g:'',f:''};guardarSesion();render();window.scrollTo(0,0);toast('Sesión cerrada');break;
     case 'verClave':{const p=$('lg-pass');const ver=p.type==='password';p.type=ver?'text':'password';el.textContent=ver?'Ocultar':'Mostrar';break;}
     case 'irAsistencia':S.as={g:el.dataset.g,f:el.dataset.f};S.asFotos=[];go('asistencia');break;
     case 'asFecha':S.as.f=el.dataset.f;render();break;
@@ -1396,6 +1424,7 @@ document.addEventListener('click',e=>{
     case 'corregirActa':{const a=D.actas.find(x=>x.id===el.dataset.id);S.ad=Object.assign(JSON.parse(JSON.stringify(a)),{editId:a.id,obsPrev:a.obs});render();window.scrollTo(0,0);break;}
     case 'copiarCred':{if(S.ultimoCreado){const txt=mensajeCredenciales(S.ultimoCreado);try{navigator.clipboard.writeText(txt).then(()=>toast('Mensaje copiado al portapapeles'),()=>toast('No se pudo copiar'))}catch(_){toast('No se pudo copiar')}}break;}
     case 'cerrarCred':{S.ultimoCreado=null;render();break;}
+    case 'reenviarCred':despacharCorreo();break;
     case 'delUsuario':{if(S.role!=='supervisor'){toast('Acción solo permitida al supervisor');break}const uidDel=el.dataset.id;if(S.user&&S.user.id===uidDel){toast('No puedes eliminar tu propia cuenta');break}const uObj=(D.usuarios||[]).find(x=>x.id===uidDel);if(!uObj)break;D.usuarios=D.usuarios.filter(x=>x.id!==uidDel);save();render();toast('Usuario '+uObj.usuario+' eliminado');break;}
     case 'validarActa':case 'devolverActa':{if(S.role!=='supervisor'){toast('Acción solo permitida al supervisor');break}
       const a=D.actas.find(x=>x.id===S.actaVer);const obs=($('val-obs')||{value:''}).value.trim();
@@ -1516,9 +1545,20 @@ document.addEventListener('submit',e=>{
     const u=$('lg-user').value.trim().toLowerCase(),p=$('lg-pass').value;
     if(!u||!p){setErr('err-login','Escribe tu usuario y tu contraseña.');return}
     const acc=(D.usuarios||[]).find(x=>x.usuario===u||(x.correo&&x.correo.toLowerCase()===u));
-    if(!acc||acc.clave!==p){setErr('err-login','Usuario o contraseña incorrectos. Revisa e intenta de nuevo.');$('lg-pass').value='';$('lg-pass').focus();return}
-    S.user=Object.assign({},acc);delete S.user.clave;S.role=acc.role;if(acc.profId)S.profId=acc.profId;guardarSesion();
-    S.ad=null;S.as={g:'',f:''};go(acc.role==='profesor'?'inicio':'dashboard');toast('Bienvenido, '+nombreUsuario().split(' ')[0]);return;
+    const btn=$('lg-entrar');btn.disabled=true;
+    (async()=>{
+      let ok=false;
+      try{
+        if(acc&&acc.claveHash&&acc.sal)ok=igualSeguro(await hashClave(p,acc.sal),acc.claveHash);
+        else if(acc&&acc.clave!=null){ok=igualSeguro(acc.clave,p); /* cuenta antigua: se migra al hash */
+          if(ok){acc.sal=nuevaSal();acc.claveHash=await hashClave(p,acc.sal);delete acc.clave;save()}}
+      }catch(err){console.error(err)}
+      btn.disabled=false;
+      if(!ok){setErr('err-login','Usuario o contraseña incorrectos. Revisa e intenta de nuevo.');$('lg-pass').value='';$('lg-pass').focus();return}
+      S.user={id:acc.id,usuario:acc.usuario,correo:acc.correo,role:acc.role,nombre:acc.nombre,profId:acc.profId};S.role=acc.role;if(acc.profId)S.profId=acc.profId;guardarSesion();
+      S.ad=null;S.as={g:'',f:''};go(acc.role==='profesor'?'inicio':'dashboard');toast('Bienvenido, '+nombreUsuario().split(' ')[0]);
+    })();
+    return;
   }
   if(e.target.id==='f-admin-user'){
     if(S.role!=='supervisor'){setErr('err-au','Solo el supervisor puede crear usuarios.');return}
@@ -1536,11 +1576,20 @@ document.addEventListener('submit',e=>{
       profId=uid('p');
       D.profesores.push({id:profId,nombre,centros:[],correo});
     }
-    const nuevo={id:uid('u'),usuario:u,correo,clave:p,role,nombre,profId};
-    D.usuarios.push(nuevo);
-    S.ultimoCreado=nuevo;
-    save();render();
-    toast('Usuario creado: '+u+'. Ya puedes enviarle el correo.');return;
+    $('au-crear').disabled=true;
+    (async()=>{
+      try{
+        const sal=nuevaSal();const claveHash=await hashClave(p,sal);
+        const nuevo={id:uid('u'),usuario:u,correo,claveHash,sal,role,nombre,profId,creadoEn:new Date().toISOString()};
+        D.usuarios.push(nuevo);
+        S.ultimoCreado={id:nuevo.id,usuario:u,correo,clave:p,role,nombre,correoEstado:'enviando'};
+        render();
+        await save(); /* el registro debe existir en Supabase antes de llamar a la función */
+        toast('Usuario creado: '+u);
+        await despacharCorreo();
+      }catch(err){console.error(err);setErr('err-au','No se pudo crear el usuario: '+(err.message||err));const b=$('au-crear');if(b)b.disabled=false}
+    })();
+    return;
   }
   if(e.target.id==='f-grupo'){
     const dias=[1,2,3,4,5,6].filter(d=>$('ng-d'+d).checked);const hi=$('ng-hi').value,hf=$('ng-hf').value;
