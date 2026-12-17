@@ -230,7 +230,7 @@ tr.tot td{font-weight:700;background:var(--surface-2,rgba(0,0,0,.03))}
   <div class="wrap"><nav class="tabs" id="tabs" aria-label="Secciones"></nav></div>
 </header>
 <main><div class="wrap" id="app"></div></main>
-<footer class="foot"><div class="wrap"><span id="cloud-status">Conectando con Supabase…</span><div class="row"><button type="button" class="btn link" id="sync-now" data-do="syncNow">↻ Actualizar datos</button><button type="button" class="btn link" id="reset" data-do="reset">Restablecer datos de ejemplo</button></div></div></footer>
+<footer class="foot"><div class="wrap"><span id="cloud-status">Conectando con Supabase…</span><div class="row"><button type="button" class="btn link" id="sync-now" data-do="syncNow">↻ Actualizar datos</button></div></div></footer>
 <div class="toast" id="toast" hidden></div>
 <div id="print"></div>
 
@@ -358,7 +358,8 @@ function seed(){
   if(s1.length>3){const i=sesiones.indexOf(s1[Math.floor(s1.length/2)]);sesiones.splice(i,1)}
   return {v:4,profesores,grupos,beneficiarios,sesiones,documentos,actas,tareas,inicio:iso(start)};
 }
-function load(){try{const t=localStorage.getItem(LS);if(t){const d=JSON.parse(t);if(d&&d.v===4)return d}}catch(e){}return seed()}
+function emptyData(){return {v:4,usuarios:[],profesores:[],grupos:[],beneficiarios:[],sesiones:[],documentos:[],actas:[],tareas:[],evaluaciones:[],inicio:HOY}}
+function load(){try{const t=localStorage.getItem(LS);if(t){const d=JSON.parse(t);if(d&&d.v===4){if(!d.usuarios)d.usuarios=[];return d}}}catch(e){}return emptyData()}
 function save(){
   try{localStorage.setItem(LS,JSON.stringify(S.data))}
   catch(e){try{localStorage.setItem(LS,JSON.stringify(S.data,(k,v)=>(k==='firma'||k==='fotos'||k==='img')&&v?(Array.isArray(v)?[]:null):v))}catch(e2){}}
@@ -369,7 +370,7 @@ function save(){
 const SUPABASE_URL='https://twrguavevscbbxqlirpp.supabase.co';
 const SUPABASE_KEY='sb_publishable_dc7QIaN88p3Ur_e8G9p1wA_5OpUzCYn';
 const sb=window.supabase?window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY):null;
-const COLS=['profesores','grupos','beneficiarios','sesiones','documentos','actas','tareas','evaluaciones'];
+const COLS=['usuarios','profesores','grupos','beneficiarios','sesiones','documentos','actas','tareas','evaluaciones'];
 let SNAP={}, cloudReady=false;
 
 function setCloudStatus(msg,isErr){
@@ -426,15 +427,15 @@ async function loadFromSupabase(showToast){
       from+=step;
     }
     if(!allRows.length){
-      S.data=seed();
-      reindex();initEval();
+      S.data=emptyData();
       SNAP={};cloudReady=true;
-      await syncToSupabase();
+      try{localStorage.setItem(LS,JSON.stringify(S.data))}catch(_){}
+      setCloudStatus('Conectado a Supabase · Base en blanco (0 usuarios)',false);
       render();
-      if(showToast)toast('Datos iniciales cargados en Supabase');
+      if(showToast)toast('Base de datos en blanco');
       return;
     }
-    const D={v:4,profesores:[],grupos:[],beneficiarios:[],sesiones:[],documentos:[],actas:[],tareas:[],evaluaciones:[],inicio:iso(addDays(TODAY,-120))};
+    const D=emptyData();
     allRows.forEach(r=>{
       if(r.coleccion==='config'&&r.datos&&r.datos.inicio)D.inicio=r.datos.inicio;
       else if(D[r.coleccion])D[r.coleccion].push(r.datos);
@@ -471,7 +472,7 @@ const S={data:load(),role:'profesor',tab:'inicio',profId:'p1',
   fs:{prof:'',acomp:'',sem:''},sesLim:40,sesSel:null,
   rg:{esc:'',prof:''},
   rep:{dia:'',mes:TODAY.getDate()<15?iso(new Date(TODAY.getFullYear(),TODAY.getMonth()-1,1)).slice(0,7):HOY.slice(0,7),grupo:''},
-  supDocMes:HOY.slice(0,7),user:null,
+  supDocMes:HOY.slice(0,7),user:null,regMode:false,
   ev:{mes:iso(new Date(TODAY.getFullYear(),TODAY.getMonth()-1,1)).slice(0,7),prof:null},
   sa:{mes:TODAY.getDate()<8?iso(new Date(TODAY.getFullYear(),TODAY.getMonth()-1,1)).slice(0,7):HOY.slice(0,7),prof:null,filtro:''},volverA:null};
 let IX={};
@@ -545,18 +546,33 @@ function renderUser(){
   $('userbox').innerHTML=`<div class="avatar" aria-hidden="true">${esc(ini)}</div><div class="who"><b>${esc(n)}</b><span>${S.user.role==='profesor'?'Profesor · '+esc(prof(S.user.profId).centros.join(', ')):'Supervisor'}</span></div><button type="button" class="btn sm" id="logout" data-do="logout">Cerrar sesión</button>`;
 }
 function vLogin(){
-  return `<div class="login"><div class="login-card">
-    <div class="login-side"><div><h2>Seguimiento Escuelas Deportivas</h2><p style="margin-top:8px;opacity:.9">Registro de grupos, asistencia, actas y reportes del programa.</p></div>
+  const nUsers=(S.data.usuarios||[]).length;
+  const side=`<div class="login-side"><div><h2>Seguimiento Escuelas Deportivas</h2><p style="margin-top:8px;opacity:.9">Registro de grupos, asistencia, actas y reportes del programa.</p></div>
       <div><ul><li>Profesores: grupos, asistencia diaria, actas y documentos</li><li>Supervisores: seguimiento, acompañamiento y reportes</li></ul><p class="credito">Foto: San Cristóbal, bogota.gov.co</p></div>
-      <p class="tiny" style="opacity:.85">Uso exclusivo del personal autorizado del programa.</p></div>
+      <p class="tiny" style="opacity:.85">Uso exclusivo del personal autorizado del programa.</p></div>`;
+  if(S.regMode){
+    return `<div class="login"><div class="login-card">${side}
+    <form class="login-form" id="f-reg" novalidate>
+      <div><h2>Registrar usuario</h2><p class="muted small" style="margin-top:4px">Crea una cuenta nueva en Supabase</p></div>
+      <div class="field"><label class="lbl" for="rg-nombre">Nombre completo</label><input type="text" id="rg-nombre" placeholder="Ej. Laura Méndez" required></div>
+      <div class="field"><label class="lbl" for="rg-role">Rol</label><select id="rg-role"><option value="profesor">Profesor (contratista)</option><option value="supervisor">Supervisor</option></select></div>
+      <div class="field" id="rg-area-box"><label class="lbl" for="rg-area">Deporte / Centro de interés</label><select id="rg-area">${Object.keys(CENTROS).map(c=>`<option>${c}</option>`).join('')}</select></div>
+      <div class="field"><label class="lbl" for="rg-user">Usuario o correo</label><input type="text" id="rg-user" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Ej. laura.mendez" required></div>
+      <div class="field"><label class="lbl" for="rg-pass">Contraseña</label><input type="password" id="rg-pass" autocomplete="new-password" placeholder="Mínimo 4 caracteres" required></div>
+      <p class="err" id="err-reg" role="alert"></p>
+      <button type="submit" class="btn primary" id="rg-crear" style="justify-content:center;padding-block:11px">Crear cuenta e ingresar</button>
+      <button type="button" class="btn link" data-do="toggleReg" style="justify-content:center">← Ya tengo cuenta · Iniciar sesión</button>
+    </form></div></div>`;
+  }
+  return `<div class="login"><div class="login-card">${side}
     <form class="login-form" id="f-login" novalidate>
-      <div><h2>Iniciar sesión</h2><p class="muted small" style="margin-top:4px">Ingresa con tu usuario institucional</p></div>
-      <div class="field"><label class="lbl" for="lg-user">Usuario</label><input type="text" id="lg-user" autocomplete="username" autocapitalize="none" spellcheck="false"></div>
+      <div><h2>Iniciar sesión</h2><p class="muted small" style="margin-top:4px">Ingresa con tu usuario registrado</p></div>
+      <div class="field"><label class="lbl" for="lg-user">Usuario o correo</label><input type="text" id="lg-user" autocomplete="username" autocapitalize="none" spellcheck="false"></div>
       <div class="field"><label class="lbl" for="lg-pass">Contraseña</label><div class="pwd"><input type="password" id="lg-pass" autocomplete="current-password" style="width:100%"><button type="button" id="lg-ver" data-do="verClave">Mostrar</button></div></div>
       <p class="err" id="err-login" role="alert"></p>
       <button type="submit" class="btn primary" id="lg-entrar" style="justify-content:center;padding-block:11px">Ingresar</button>
-      <p class="tiny muted">¿Olvidaste tu contraseña? Solicita el cambio al administrador del sistema.</p>
-      <div class="demo-users"><b>Usuarios de prueba</b><span>Profesor: <code>profesor</code> · Supervisor: <code>supervisor</code></span><span>Contraseña para ambos: <code>demo2026</code></span></div>
+      <button type="button" class="btn" id="btn-ir-reg" data-do="toggleReg" style="justify-content:center">+ Registrar nuevo usuario</button>
+      ${nUsers?`<p class="tiny muted" style="text-align:center">${nUsers} usuario${nUsers===1?'':'s'} registrado${nUsers===1?'':'s'} en Supabase.</p>`:'<div class="demo-users"><b>Base en blanco</b><span>Todavía no hay usuarios registrados. Haz clic en <strong>+ Registrar nuevo usuario</strong> para crear el primero.</span></div>'}
     </form></div></div>`;
 }
 
@@ -1295,6 +1311,7 @@ document.addEventListener('click',e=>{
   if(ABRE.includes(d))pilaScroll.push(window.scrollY);
   switch(d){
     case 'syncNow':loadFromSupabase(true);break;
+    case 'toggleReg':S.regMode=!S.regMode;render();break;
     case 'reset':S.data=seed();reindex();initEval();save();S.ad=null;S.as={g:'',f:''};go(S.role==='profesor'?'inicio':'dashboard');toast('Datos de ejemplo restablecidos en Supabase');break;
     case 'logout':S.user=null;S.ad=null;S.actaVer=null;S.gSel=null;S.sesSel=null;S.as={g:'',f:''};guardarSesion();render();window.scrollTo(0,0);toast('Sesión cerrada');break;
     case 'verClave':{const p=$('lg-pass');const ver=p.type==='password';p.type=ver?'text':'password';el.textContent=ver?'Ocultar':'Mostrar';break;}
@@ -1421,6 +1438,7 @@ document.addEventListener('change',e=>{
   if(t.dataset.asist){contarAsist();return}
   if(t.dataset.ad&&S.ad){S.ad[t.dataset.ad]=t.value;return}
   switch(t.id){
+    case 'rg-role':{const b=$('rg-area-box');if(b)b.style.display=t.value==='profesor'?'':'none';return;}
     case 'sel-prof':S.profId=t.value;S.gSel=null;S.ad=null;S.actaVer=null;S.as={g:'',f:''};render();return;
     case 'as-grupo':S.as={g:t.value,f:(pendientes([IX.g[t.value]])[0]||{}).f||HOY};S.asFotos=[];render();return;
     case 'as-fecha':if(t.value){S.as.f=t.value;render()}return;
@@ -1453,10 +1471,30 @@ document.addEventListener('submit',e=>{
   if(e.target.id==='f-login'){
     const u=$('lg-user').value.trim().toLowerCase(),p=$('lg-pass').value;
     if(!u||!p){setErr('err-login','Escribe tu usuario y tu contraseña.');return}
-    const acc=USERS[u];
+    const acc=(D.usuarios||[]).find(x=>x.usuario===u);
     if(!acc||acc.clave!==p){setErr('err-login','Usuario o contraseña incorrectos. Revisa e intenta de nuevo.');$('lg-pass').value='';$('lg-pass').focus();return}
-    S.user=Object.assign({usuario:u},acc);delete S.user.clave;S.role=acc.role;if(acc.profId)S.profId=acc.profId;guardarSesion();
+    S.user=Object.assign({},acc);delete S.user.clave;S.role=acc.role;if(acc.profId)S.profId=acc.profId;guardarSesion();
     S.ad=null;S.as={g:'',f:''};go(acc.role==='profesor'?'inicio':'dashboard');toast('Bienvenido, '+nombreUsuario().split(' ')[0]);return;
+  }
+  if(e.target.id==='f-reg'){
+    const nombre=$('rg-nombre').value.trim(),role=$('rg-role').value,u=$('rg-user').value.trim().toLowerCase(),p=$('rg-pass').value;
+    if(!nombre||!u||!p){setErr('err-reg','Completa nombre, usuario y contraseña.');return}
+    if(p.length<4){setErr('err-reg','La contraseña debe tener al menos 4 caracteres.');return}
+    if(!D.usuarios)D.usuarios=[];
+    if(D.usuarios.some(x=>x.usuario===u)){setErr('err-reg','Ese usuario ya existe. Elige otro o inicia sesión.');return}
+    let profId=null;
+    if(role==='profesor'){
+      profId=uid('p');
+      const area=$('rg-area')?$('rg-area').value:'Fútbol';
+      D.profesores.push({id:profId,nombre,centros:[area],correo:u.includes('@')?u:u+'@programa.local'});
+    }
+    const nuevo={id:uid('u'),usuario:u,clave:p,role,nombre,profId};
+    D.usuarios.push(nuevo);
+    save();
+    S.regMode=false;
+    S.user=Object.assign({},nuevo);delete S.user.clave;S.role=role;if(profId)S.profId=profId;guardarSesion();
+    S.ad=null;S.as={g:'',f:''};go(role==='profesor'?'inicio':'dashboard');
+    toast('Usuario creado y guardado en Supabase');return;
   }
   if(e.target.id==='f-grupo'){
     const dias=[1,2,3,4,5,6].filter(d=>$('ng-d'+d).checked);const hi=$('ng-hi').value,hf=$('ng-hf').value;
