@@ -224,6 +224,12 @@ tr.tot td{font-weight:700;background:var(--surface-2,rgba(0,0,0,.03))}
   .rep-print table{width:100%;border-collapse:collapse;font:11px sans-serif}.rep-print th,.rep-print td{border:1px solid #999;padding:3px 5px;text-align:left}
 }
 @media (prefers-reduced-motion:no-preference){.card,.btn{transition:border-color .15s}}
+/* Celular: botones fáciles de pulsar con el dedo y campos a 16px para que iPhone no haga zoom al escribir */
+@media (pointer:coarse){
+  .btn,.tabs button{min-height:44px}
+  .btn.sm{min-height:44px;padding-block:8px}
+  input:not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea{font-size:16px;min-height:44px}
+}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js" crossorigin="anonymous"></script>
 </head>
@@ -374,6 +380,16 @@ function save(){return cloudReady?syncToSupabase():Promise.resolve()}
 const SUPABASE_URL='https://twrguavevscbbxqlirpp.supabase.co';
 const SUPABASE_KEY='sb_publishable_dc7QIaN88p3Ur_e8G9p1wA_5OpUzCYn';
 const sb=window.supabase?window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY):null;
+/* ¿Se abrió la página desde un enlace de recuperación de contraseña? (se lee antes de que Supabase limpie la URL) */
+const RECUP=/[#&?]type=recovery(&|$)/.test(location.hash+location.search);
+const URL_APP=location.origin+location.pathname;
+/* Envía un enlace para definir/restablecer la contraseña. Siempre responde igual para no revelar qué correos existen */
+async function enviarEnlaceClave(correo){
+  if(!sb)throw new Error('Sin conexión con Supabase');
+  const {error}=await sb.auth.resetPasswordForEmail(correo,{redirectTo:URL_APP});
+  if(error&&/rate|limit|seconds/i.test(error.message||''))throw new Error('Se enviaron demasiados correos seguidos. Espera unos minutos e inténtalo de nuevo.');
+  return true;
+}
 const COLS=['profesores','grupos','beneficiarios','sesiones','documentos','actas','tareas','evaluaciones'];
 let SNAP={}, cloudReady=false;
 
@@ -497,7 +513,7 @@ async function cerrarSesion(manual){
   S.user=null;
   try{if(sb)await sb.auth.signOut()}catch(_){}
   S.data=emptyData();SNAP={};cloudReady=false;S.perfiles=[];S.ultimoCreado=null;
-  S.ad=null;S.actaVer=null;S.gSel=null;S.sesSel=null;S.docVer=null;S.cambClave=false;S.as={g:'',f:''};
+  S.ad=null;S.actaVer=null;S.gSel=null;S.sesSel=null;S.docVer=null;S.cambClave=false;S.recup=false;S.olvido=false;S.as={g:'',f:''};
   try{localStorage.removeItem(LS)}catch(_){}
   Object.keys(URLS).forEach(k=>delete URLS[k]);
   setCloudStatus('Sesión cerrada',false);
@@ -610,13 +626,26 @@ function vLogin(){
       <div class="field"><label class="lbl" for="lg-pass">Contraseña</label><div class="pwd"><input type="password" id="lg-pass" autocomplete="current-password" style="width:100%"><button type="button" id="lg-ver" data-do="verClave">Mostrar</button></div></div>
       <p class="err" id="err-login" role="alert"></p>
       <button type="submit" class="btn primary" id="lg-entrar" style="justify-content:center;padding-block:11px">Ingresar</button>
-      <p class="tiny muted" style="text-align:center">El acceso es privado. Si necesitas una cuenta o restablecer tu contraseña, solicítalo al supervisor/administrador.</p>
+      <button type="button" class="btn link" id="lg-olvido" data-do="olvidoClave" style="justify-content:center">¿Olvidaste tu contraseña?</button>
+      <p class="tiny muted" style="text-align:center">El acceso es privado. Si necesitas una cuenta, solicítala al supervisor/administrador.</p>
+    </form></div></div>`;
+}
+function vOlvido(){
+  const side=`<div class="login-side"><div><h2>Seguimiento Escuelas Deportivas</h2><p style="margin-top:8px;opacity:.9">Restablece tu contraseña con un enlace enviado a tu correo.</p></div><div></div><p class="tiny" style="opacity:.85">Uso exclusivo del personal autorizado del programa.</p></div>`;
+  return `<div class="login"><div class="login-card">${side}
+    <form class="login-form" id="f-olvido" novalidate>
+      <div><h2>Recuperar contraseña</h2><p class="muted small" style="margin-top:4px">Escribe el correo con el que ingresas y te enviaremos un enlace para crear una contraseña nueva.</p></div>
+      <div class="field"><label class="lbl" for="ol-correo">Correo electrónico</label><input type="email" id="ol-correo" autocomplete="username" autocapitalize="none" spellcheck="false"></div>
+      <p class="err" id="err-ol" role="alert"></p>
+      <p class="small" id="ok-ol" role="status" style="color:var(--ok)"></p>
+      <button type="submit" class="btn primary" id="ol-enviar" style="justify-content:center;padding-block:11px">Enviar enlace</button>
+      <button type="button" class="btn link" data-do="olvidoVolver" style="justify-content:center">← Volver a iniciar sesión</button>
     </form></div></div>`;
 }
 
 function render(){
   reindex();initEval();
-  if(!S.user){$('tabs').innerHTML='';$('userbox').innerHTML='';$('app').innerHTML=vLogin();return}
+  if(!S.user){$('tabs').innerHTML='';$('userbox').innerHTML='';$('app').innerHTML=S.olvido?vOlvido():vLogin();return}
   renderTabs();renderUser();
   if(S.user.role==='profesor'&&S.user.profId)S.profId=S.user.profId;
   const mapaTab=S.role==='profesor'?{inicio:vInicio,grupos:vGrupos,asistencia:vAsistencia,actas:vActasProf,documentos:vDocsProf}:{dashboard:vDashboard,sesiones:vSesiones,reportes:vReportes,actas:vActasSup,evaluacion:vEvaluacion,documentos:vDocsSup,usuarios:vUsuarios};
@@ -627,8 +656,8 @@ function render(){
   if($('mapa-loc'))initMapa();
 }
 function vCambClave(){
-  return `<div class="row"><button type="button" class="btn link" id="clave-volver" data-do="cambClaveCerrar">← Volver</button></div>
-  <section class="panel" style="max-width:520px"><h2>Cambiar contraseña</h2><p class="muted small">Mínimo 8 caracteres, con letras y números.</p>
+  return `${S.recup?'':'<div class="row"><button type="button" class="btn link" id="clave-volver" data-do="cambClaveCerrar">← Volver</button></div>'}
+  <section class="panel" style="max-width:520px"><h2>${S.recup?'Crea tu nueva contraseña':'Cambiar contraseña'}</h2><p class="muted small">${S.recup?'Llegaste desde el enlace de tu correo. ':''}Mínimo 8 caracteres, con letras y números.</p>
   <form class="form" id="f-clave" novalidate style="grid-template-columns:1fr">
     <div class="field"><label class="lbl" for="cc-1">Nueva contraseña</label><input type="password" id="cc-1" autocomplete="new-password"></div>
     <div class="field"><label class="lbl" for="cc-2">Repite la contraseña</label><input type="password" id="cc-2" autocomplete="new-password"></div>
@@ -1506,7 +1535,7 @@ function vUsuarios(){
   return `<div class="row between"><div><h2>Gestión de usuarios</h2><p class="muted small">Solo el supervisor puede crear o eliminar cuentas. Se ingresa con el correo y la contraseña.</p></div><span class="pill azul">${us.length} cuenta${us.length===1?'':'s'} registrada${us.length===1?'':'s'}</span></div>
   ${ult?`<section class="panel" style="border-color:var(--ok);background:var(--ok-soft)">
     <div class="row between"><div><h3 style="color:var(--ok)">✓ Usuario creado: ${esc(ult.nombre)}</h3><p class="small">Correo (usuario): <b>${esc(ult.correo)}</b> · Contraseña: <code>${esc(ult.clave)}</code></p></div>
-    <div class="row"><a class="btn ok" href="${mailto}">✉ Enviar desde mi correo</a><button type="button" class="btn" data-do="copiarCred">Copiar mensaje</button><button type="button" class="btn link" data-do="cerrarCred">Cerrar</button></div></div>
+    <div class="row"><a class="btn ok" href="${mailto}">✉ Enviar desde mi correo</a><button type="button" class="btn" data-do="copiarCred">Copiar mensaje</button><button type="button" class="btn" data-do="enlaceUsuario" data-id="${esc(ult.id)}" title="Le llega un correo para que cree su propia contraseña">✉ Enviar enlace para crear su contraseña</button><button type="button" class="btn link" data-do="cerrarCred">Cerrar</button></div></div>
     <p class="tiny muted">La contraseña solo se muestra ahora; después no se puede volver a consultar. Entrégala por un medio seguro: la persona puede cambiarla desde el botón "Contraseña".</p>
   </section>`:''}
   <section class="panel"><header><h3>Crear nuevo usuario</h3></header>
@@ -1521,7 +1550,7 @@ function vUsuarios(){
   </section>
   <section class="panel"><header><h3>Usuarios registrados</h3></header>
     <div class="tablebox"><table><thead><tr><th>Nombre</th><th>Usuario</th><th>Correo</th><th>Rol</th><th></th></tr></thead><tbody>
-    ${us.map(u=>{const yo=S.user&&S.user.id===u.id;return `<tr><td><b>${esc(u.nombre)}</b>${yo?' <span class="pill gris">Tú</span>':''}</td><td><code>${esc(u.usuario)}</code></td><td>${esc(u.correo||'—')}</td><td>${u.role==='supervisor'?'<span class="pill dot azul">Supervisor</span>':'<span class="pill dot verde">Profesor</span>'}</td><td>${yo?'':'<button type="button" class="btn sm bad" data-do="delUsuario" data-id="'+esc(u.id)+'">Eliminar</button>'}</td></tr>`}).join('')||'<tr><td colspan="5" class="empty">Aún no hay usuarios registrados.</td></tr>'}
+    ${us.map(u=>{const yo=S.user&&S.user.id===u.id;return `<tr><td><b>${esc(u.nombre)}</b>${yo?' <span class="pill gris">Tú</span>':''}</td><td><code>${esc(u.usuario)}</code></td><td>${esc(u.correo||'—')}</td><td>${u.role==='supervisor'?'<span class="pill dot azul">Supervisor</span>':'<span class="pill dot verde">Profesor</span>'}</td><td>${u.correo?'<button type="button" class="btn sm" data-do="enlaceUsuario" data-id="'+esc(u.id)+'" title="Envía un correo para crear una contraseña nueva">Enviar enlace</button> ':''}${yo?'':'<button type="button" class="btn sm bad" data-do="delUsuario" data-id="'+esc(u.id)+'">Eliminar</button>'}</td></tr>`}).join('')||'<tr><td colspan="5" class="empty">Aún no hay usuarios registrados.</td></tr>'}
     </tbody></table></div>
   </section>`;
 }
@@ -1655,6 +1684,12 @@ document.addEventListener('click',e=>{
     case 'logout':cerrarSesion(true);break;
     case 'cambClave':S.cambClave=true;render();window.scrollTo(0,0);break;
     case 'cambClaveCerrar':S.cambClave=false;render();break;
+    case 'olvidoClave':S.olvido=true;render();{const c=$('ol-correo');if(c)c.focus()}break;
+    case 'olvidoVolver':S.olvido=false;render();break;
+    case 'enlaceUsuario':{if(S.role!=='supervisor'){toast('Acción solo permitida al supervisor');break}
+      const u=(S.perfiles||[]).find(x=>x.id===el.dataset.id);if(!u||!u.correo){toast('Esa cuenta no tiene correo');break}
+      if(!confirm('¿Enviar a '+u.correo+' un enlace para que cree una contraseña nueva?'))break;
+      el.disabled=true;enviarEnlaceClave(u.correo).then(()=>toast('Enlace enviado a '+u.correo)).catch(err=>toast(err.message||'No se pudo enviar el enlace')).finally(()=>{el.disabled=false});break;}
     case 'verClave':{const p=$('lg-pass');const ver=p.type==='password';p.type=ver?'text':'password';el.textContent=ver?'Ocultar':'Mostrar';break;}
     case 'irAsistencia':S.as={g:el.dataset.g,f:el.dataset.f};S.asFotos=[];go('asistencia');break;
     case 'asFecha':S.as.f=el.dataset.f;render();break;
@@ -1855,7 +1890,15 @@ document.addEventListener('submit',e=>{
     const a=$('cc-1').value,b=$('cc-2').value;
     if(a.length<8||!/[A-Za-z]/.test(a)||!/\d/.test(a)){setErr('err-cc','La contraseña debe tener mínimo 8 caracteres e incluir letras y números.');return}
     if(a!==b){setErr('err-cc','Las dos contraseñas no coinciden.');return}
-    (async()=>{const {error}=await sb.auth.updateUser({password:a});if(error){setErr('err-cc','No se pudo cambiar la contraseña: '+error.message);return}S.cambClave=false;render();toast('Contraseña actualizada')})();
+    (async()=>{const {error}=await sb.auth.updateUser({password:a});if(error){setErr('err-cc','No se pudo cambiar la contraseña: '+error.message);return}S.cambClave=false;S.recup=false;render();toast('Contraseña actualizada')})();
+    return;
+  }
+  if(e.target.id==='f-olvido'){
+    const c=$('ol-correo').value.trim().toLowerCase();
+    setErr('err-ol','');const ok=$('ok-ol');if(ok)ok.textContent='';
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c)){setErr('err-ol','Escribe un correo electrónico válido.');return}
+    const b=$('ol-enviar');b.disabled=true;
+    enviarEnlaceClave(c).then(()=>{const o=$('ok-ol');if(o)o.textContent='Si ese correo está registrado, te enviamos un enlace. Revisa tu bandeja y la carpeta de spam.'}).catch(err=>setErr('err-ol',err.message||'No se pudo enviar el enlace')).finally(()=>{const x=$('ol-enviar');if(x)x.disabled=false});
     return;
   }
   if(e.target.id==='f-admin-user'){
@@ -1898,7 +1941,9 @@ try{localStorage.removeItem(LS)}catch(_){}
 render();
 if(sb){
   sb.auth.onAuthStateChange(ev=>{if(ev==='SIGNED_OUT'&&S.user)setTimeout(()=>cerrarSesion(false),0)});
-  entrarConSesion().then(ok=>{if(!ok)setCloudStatus('Inicia sesión para ver los datos',false)}).catch(err=>{console.error(err);setCloudStatus('Error de conexión con Supabase',true)});
+  entrarConSesion().then(ok=>{
+    if(RECUP){try{history.replaceState(null,'',location.pathname)}catch(_){}if(ok){S.cambClave=true;S.recup=true;render();window.scrollTo(0,0);toast('Crea tu nueva contraseña')}else toast('El enlace venció o ya se usó. Pide uno nuevo con «¿Olvidaste tu contraseña?»')}
+    if(!ok)setCloudStatus('Inicia sesión para ver los datos',false)}).catch(err=>{console.error(err);setCloudStatus('Error de conexión con Supabase',true)});
 }else setCloudStatus('Sin librería de Supabase',true);
 })();
 </script>

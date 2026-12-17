@@ -43,9 +43,19 @@ Estas reglas las aplica la base de datos (RLS), no solo la pantalla.
 5. Publicar la función `admin-usuarios` con **verificación JWT desactivada** (la función valida la sesión por su cuenta):
    - Panel: Edge Functions → Deploy a new function → Via Editor, o
    - CLI: `supabase functions deploy admin-usuarios --no-verify-jwt`
-6. Subir `index.html` a GitHub.
+6. **Authentication → URL Configuration:** agregar `https://fredinho07.github.io/registro-actas/` en *Redirect URLs* (sin esto los enlaces de recuperación de contraseña no funcionan).
+7. **Authentication → Emails → SMTP Settings:** configurar un SMTP propio (por ejemplo Resend). Con el correo integrado de Supabase solo salen **2 correos por hora** por proyecto, no alcanza para 35 profesores.
+8. Ejecutar `parche-borrado-actas.sql` en el SQL Editor (impide que un profesor borre un acta ya validada).
+9. Ejecutar `pruebas-rls.sql` en el SQL Editor y revisar que todas las líneas digan `OK`. El informe sale como un error en rojo a propósito: así no queda ningún dato de prueba.
+10. Subir `index.html` a GitHub.
+
+## Contraseñas
+
+- **Olvidé mi contraseña:** en la pantalla de ingreso, el enlace *¿Olvidaste tu contraseña?* envía un correo con un enlace; al abrirlo la persona crea su nueva contraseña.
+- **Crear usuario sin entregar claves:** en *Usuarios*, el botón *Enviar enlace para crear su contraseña* (o *Enviar enlace* en la lista) manda ese mismo correo. Reemplaza al correo automático con credenciales.
+- Requiere los pasos 6 y 7 de la instalación.
 
 ## Pendiente
 
-- Correo automático con las credenciales al crear un usuario (en pausa). Se puede añadir dentro de `admin-usuarios` con Resend.
-- Recuperar contraseña olvidada: hoy el supervisor elimina y vuelve a crear la cuenta. Se puede añadir `resetPasswordForEmail`.
+- Mover las fotos de asistencia y actas de la base de datos al almacenamiento (hoy se guardan dentro de `v2_registros` y la página descarga todo al iniciar sesión).
+- Revisar el código de `admin-usuarios` junto con su respaldo en `supabase/`.
