@@ -3,91 +3,49 @@
 Aplicación web de una sola página (`index.html`) para el programa de Escuelas Deportivas: grupos, inscripciones, asistencia, actas de reunión con firma en pantalla, documentos mensuales, evaluación de profesores y reportes.
 
 - **Publicada en:** https://fredinho07.github.io/registro-actas/
-- **Datos:** Supabase (tabla `v2_registros` + bucket de Storage `actas`)
-- **Correo de credenciales:** Edge Function `enviar-credenciales` + Resend
+- **Datos y sesión:** Supabase (Auth + tabla `v2_registros` + tabla `perfiles` + bucket privado `actas`)
+- **Administración de usuarios:** Edge Function `admin-usuarios`
+
+## Qué sube a GitHub
+
+Solo `index.html` (y este `README.md`). La carpeta `supabase/` es el respaldo del backend; se aplica en Supabase, no en GitHub Pages.
 
 ## Roles
 
 | Rol | Puede |
 |---|---|
-| Profesor | Crear grupos, inscribir personas, tomar asistencia, subir actas y documentos, registrar las actividades del plan mensual |
-| Supervisor | Dashboard, acompañamiento de sesiones, validar o devolver actas, evaluación mensual, reportes, **crear y eliminar usuarios** |
+| Profesor | Ver y editar solo **sus** grupos, inscritos, sesiones, actas, documentos y plan mensual |
+| Supervisor | Ver todo; validar o devolver actas; acompañar sesiones; evaluación mensual; reportes; crear y eliminar usuarios |
 
-## Estructura
+Estas reglas las aplica la base de datos (RLS), no solo la pantalla.
 
-```
-index.html                                   App completa (HTML + CSS + JS, sin build)
-supabase/functions/enviar-credenciales/      Edge Function que envía el correo al crear un usuario
-README.md
-```
+## Cómo funciona la seguridad
 
-## Modelo de datos
+- **Inicio de sesión:** Supabase Auth con correo y contraseña. El registro público está desactivado.
+- **`perfiles`:** una fila por cuenta con `role` y `prof_id`. Las funciones `es_supervisor()` y `mi_prof_id()` leen de ahí.
+- **`v2_registros`:** cada fila tiene `prof_id` (su dueño), calculado por un trigger a partir de los datos. Un profesor solo lee y escribe filas cuyo `prof_id` es el suyo; la colección `config` es de lectura para todos; `profesores` y `evaluaciones` solo las escribe el supervisor.
+- **Trigger de campos de revisión:** un profesor no puede marcar un acta como validada/devuelta ni registrar el acompañamiento de una sesión, y un acta validada no se puede modificar.
+- **Bucket `actas`:** privado. Los archivos van en `docs/<prof_id>/<mes>/…` y se abren con enlaces temporales (5 minutos). Cada profesor solo accede a su carpeta.
+- **Crear / eliminar usuarios:** solo por la función `admin-usuarios`, que verifica que quien llama es supervisor.
+- La página ya no guarda datos en el navegador y cierra la sesión borrando lo cargado.
 
-Todo se guarda en una sola tabla genérica:
+## Instalación
 
-```sql
-create table public.v2_registros (
-  id             text primary key,      -- "<coleccion>:<id del objeto>", p. ej. "usuarios:u1abc"
-  coleccion      text not null,         -- usuarios | profesores | grupos | beneficiarios | sesiones | documentos | actas | tareas | evaluaciones | config
-  datos          jsonb not null,        -- el objeto completo
-  actualizado_en timestamptz default now()
-);
-```
-
-La app descarga todos los registros al abrir, trabaja en memoria y sube solo los que cambian (`syncToSupabase`).
-
-### Usuarios
-
-```json
-{ "id": "u…", "usuario": "laura.mendez", "correo": "laura.mendez@gmail.com",
-  "role": "profesor", "nombre": "Laura Méndez", "profId": "p…",
-  "sal": "<16 bytes hex>", "claveHash": "<PBKDF2-SHA256, 100.000 iteraciones>",
-  "creadoEn": "2026-12-17T18:00:00Z", "credEnviadas": "2026-12-17T18:00:03Z" }
-```
-
-Las contraseñas ya no se guardan en texto plano. Las cuentas antiguas que tengan `clave` se convierten a hash automáticamente la primera vez que su dueño inicia sesión.
-
-## Correo de credenciales al crear un usuario
-
-1. El supervisor llena el formulario en **Usuarios** y pulsa **Crear usuario**.
-2. La app guarda el usuario (con la contraseña cifrada) y espera a que quede en Supabase.
-3. Llama a la función `enviar-credenciales` con `{ id, clave }`.
-4. La función lee el usuario en la base, comprueba que la contraseña coincide con el hash, que la cuenta tiene menos de 30 minutos y que no se le ha enviado correo antes. Luego envía el correo con Resend y marca `credEnviadas`.
-5. En pantalla aparece *Correo enviado* o, si falla, el motivo con los botones **Reintentar envío** y **Enviar desde mi correo** (mailto de respaldo).
-
-### Instalación (una sola vez)
-
-1. **Resend:** crea una cuenta en https://resend.com, verifica tu dominio (registros DNS) y genera una API key.
-   *Sin dominio verificado, Resend solo deja enviar a tu propio correo; sirve para probar, no para producción.*
-2. **Supabase CLI:**
-   ```bash
-   npm i -g supabase
-   supabase login
-   supabase link --project-ref twrguavevscbbxqlirpp
-   supabase secrets set RESEND_API_KEY=re_xxx \
-     REMITENTE="Escuelas Deportivas <no-responder@tudominio.gov.co>" \
-     APP_URL=https://fredinho07.github.io/registro-actas/ \
-     ORIGEN_PERMITIDO=https://fredinho07.github.io
-   supabase functions deploy enviar-credenciales --no-verify-jwt
+1. `supabase/migracion-auth.sql` → pegar y ejecutar en **SQL Editor** (una sola vez).
+2. **Authentication → Sign In / Providers → Email:** desactivar *Allow new users to sign up*.
+3. **Authentication → Users → Add user:** crear el primer supervisor (correo y contraseña, marcar *Auto Confirm User*).
+4. Vincular esa cuenta como supervisor (cambia el correo):
+   ```sql
+   insert into public.perfiles (id, usuario, correo, nombre, role)
+   select id, 'admin', email, 'Supervisor del programa', 'supervisor'
+   from auth.users where email = 'TU_CORREO';
    ```
-   `--no-verify-jwt` es necesario porque la app usa la clave *publishable* (`sb_publishable_…`), que no es un JWT. La función hace su propia validación.
-3. Sube el nuevo `index.html` al repositorio de GitHub Pages.
-4. Prueba creando un usuario con tu propio correo.
+5. Publicar la función `admin-usuarios` con **verificación JWT desactivada** (la función valida la sesión por su cuenta):
+   - Panel: Edge Functions → Deploy a new function → Via Editor, o
+   - CLI: `supabase functions deploy admin-usuarios --no-verify-jwt`
+6. Subir `index.html` a GitHub.
 
-## Seguridad: estado actual y pendientes
+## Pendiente
 
-Corregido en esta versión:
-- Contraseñas cifradas con PBKDF2 (antes en texto plano y legibles por cualquiera).
-- La sesión ya no guarda el objeto completo de la cuenta.
-- Las imágenes y el visor de documentos solo aceptan URLs `data:image`, `blob:` o `https:` (evita XSS almacenado por firmas/fotos manipuladas).
-- Se quitaron las credenciales de demostración (`demo2026`) y la acción oculta `reset`, que habría sobrescrito la base real con datos de ejemplo.
-- Cerrar sesión borra la copia local de los datos del navegador.
-- Versión fija de `supabase-js`.
-
-**Pendiente y crítico** (requiere migrar a Supabase Auth):
-- La clave publishable permite a cualquiera leer, crear, modificar y borrar **todos** los registros de `v2_registros`, incluidos datos de menores (nombres, documentos, teléfonos, firmas). Esto choca con la Ley 1581 de 2012.
-- El inicio de sesión y los permisos se comprueban en el navegador: se pueden saltar editando `sessionStorage` o escribiendo directamente en la tabla.
-- Los hashes de contraseña siguen siendo legibles; una contraseña débil se puede adivinar fuera de línea.
-- Los archivos del bucket `actas` usan URL pública.
-
-Ruta recomendada: Supabase Auth (correo + contraseña o enlace mágico), `app_metadata.role` para el rol, políticas RLS por rol y por `profId`, bucket privado con URLs firmadas, y crear usuarios desde una Edge Function que verifique que quien llama es supervisor (`auth.admin.inviteUserByEmail`).
+- Correo automático con las credenciales al crear un usuario (en pausa). Se puede añadir dentro de `admin-usuarios` con Resend.
+- Recuperar contraseña olvidada: hoy el supervisor elimina y vuelve a crear la cuenta. Se puede añadir `resetPasswordForEmail`.

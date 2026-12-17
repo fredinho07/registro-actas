@@ -362,17 +362,13 @@ function seed(){
 }
 function emptyData(){return {v:4,usuarios:[],profesores:[],grupos:[],beneficiarios:[],sesiones:[],documentos:[],actas:[],tareas:[],evaluaciones:[],inicio:HOY}}
 function load(){try{const t=localStorage.getItem(LS);if(t){const d=JSON.parse(t);if(d&&d.v===4){if(!d.usuarios)d.usuarios=[];return d}}}catch(e){}return emptyData()}
-function save(){
-  try{localStorage.setItem(LS,JSON.stringify(S.data))}
-  catch(e){try{localStorage.setItem(LS,JSON.stringify(S.data,(k,v)=>(k==='firma'||k==='fotos'||k==='img')&&v?(Array.isArray(v)?[]:null):v))}catch(e2){}}
-  return cloudReady?syncToSupabase():Promise.resolve();
-}
+function save(){return cloudReady?syncToSupabase():Promise.resolve()}
 
 /* ---------------- Sincronización con Supabase ---------------- */
 const SUPABASE_URL='https://twrguavevscbbxqlirpp.supabase.co';
 const SUPABASE_KEY='sb_publishable_dc7QIaN88p3Ur_e8G9p1wA_5OpUzCYn';
 const sb=window.supabase?window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY):null;
-const COLS=['usuarios','profesores','grupos','beneficiarios','sesiones','documentos','actas','tareas','evaluaciones'];
+const COLS=['profesores','grupos','beneficiarios','sesiones','documentos','actas','tareas','evaluaciones'];
 let SNAP={}, cloudReady=false;
 
 function setCloudStatus(msg,isErr){
@@ -397,7 +393,7 @@ async function syncToSupabase(){
     }
   }
   for(const k in SNAP){if(!(k in cur))toDelete.push(k)}
-  SNAP=cur;
+  const prevSnap=SNAP;SNAP=cur;
   if(!toUpsert.length&&!toDelete.length)return;
   setCloudStatus('Guardando en Supabase…',false);
   try{
@@ -411,12 +407,13 @@ async function syncToSupabase(){
     }
     setCloudStatus('Sincronizado con Supabase · '+D.profesores.length+' profesores · '+D.sesiones.length+' sesiones',false);
   }catch(err){
-    console.error('Supabase sync error:',err);
+    console.error('Supabase sync error:',err);SNAP=prevSnap;
     setCloudStatus('Error al guardar en Supabase: '+(err.message||err),true);
   }
 }
 async function loadFromSupabase(showToast){
   if(!sb){setCloudStatus('Sin librería de Supabase',true);return}
+  if(!S.user)return;
   setCloudStatus('Cargando desde Supabase…',false);
   try{
     let allRows=[], from=0, step=1000;
@@ -429,9 +426,7 @@ async function loadFromSupabase(showToast){
       from+=step;
     }
     if(!allRows.length){
-      S.data=emptyData();
-      SNAP={};cloudReady=true;
-      try{localStorage.setItem(LS,JSON.stringify(S.data))}catch(_){}
+      S.data=emptyData();SNAP=S.user.role==='supervisor'?{}:buildSnap(S.data);cloudReady=true;
       setCloudStatus('Conectado a Supabase · Base en blanco (0 usuarios)',false);
       render();
       if(showToast)toast('Base de datos en blanco');
@@ -445,7 +440,6 @@ async function loadFromSupabase(showToast){
     S.data=D;
     SNAP=buildSnap(D);
     cloudReady=true;
-    try{localStorage.setItem(LS,JSON.stringify(D))}catch(_){}
     setCloudStatus('Conectado a Supabase · '+D.profesores.length+' profesores · '+D.sesiones.length+' sesiones',false);
     render();
     if(showToast)toast('Datos actualizados desde Supabase');
@@ -460,38 +454,61 @@ async function subirDocStorage(file,profId,mes){
   const path='docs/'+profId+'/'+mes+'/'+Date.now()+'_'+safe;
   const {error}=await sb.storage.from('actas').upload(path,file,{upsert:true});
   if(error)throw error;
-  const {data}=sb.storage.from('actas').getPublicUrl(path);
-  return data.publicUrl;
+  return path;
 }
 
-/* ---------------- Contraseñas (PBKDF2) y correo de credenciales ---------------- */
-const PBKDF2_ITER=100000;
-const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
-function nuevaSal(){const a=new Uint8Array(16);crypto.getRandomValues(a);return hex(a)}
-async function hashClave(clave,sal){
-  const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(clave),'PBKDF2',false,['deriveBits']);
-  const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:new TextEncoder().encode(sal),iterations:PBKDF2_ITER},k,256);
-  return hex(bits);
+/* ---------------- Sesión (Supabase Auth) y administración de usuarios ---------------- */
+async function firmarDoc(id){
+  const d=S.data.documentos.find(x=>x.id===id);
+  if(!d||URLS[d.id]||!d.path||!sb)return;
+  const {data,error}=await sb.storage.from('actas').createSignedUrl(d.path,300);
+  if(!error&&data)URLS[d.id]={url:data.signedUrl,tipo:d.mime||''};
 }
-function igualSeguro(a,b){a=String(a);b=String(b);if(a.length!==b.length)return false;let r=0;for(let i=0;i<a.length;i++)r|=a.charCodeAt(i)^b.charCodeAt(i);return r===0}
-/* Llama a la Edge Function "enviar-credenciales". La función lee el usuario en la base,
-   comprueba que la contraseña coincide con el hash guardado y envía el correo. */
-async function enviarCredenciales(u){
+async function abrirDoc(id,alternar){
+  if(alternar&&S.docVer===id){S.docVer=null;render();return}
+  try{await firmarDoc(id)}catch(e){console.error(e)}
+  S.docVer=id;render();const v=$('visor');if(v)v.scrollIntoView({behavior:'smooth',block:'start'});
+}
+async function cargarPerfiles(){
+  const {data,error}=await sb.from('perfiles').select('id,usuario,correo,nombre,role,prof_id');
+  S.perfiles=error?[]:(data||[]);
+}
+async function entrarConSesion(){
+  if(!sb)return false;
+  const {data:{session}}=await sb.auth.getSession();
+  if(!session)return false;
+  const {data:p,error}=await sb.from('perfiles').select('id,usuario,correo,nombre,role,prof_id').eq('id',session.user.id).maybeSingle();
+  if(error)return false;
+  if(!p){await sb.auth.signOut();return false}
+  S.user={id:p.id,usuario:p.usuario,correo:p.correo,nombre:p.nombre,role:p.role,profId:p.prof_id};
+  S.role=p.role;if(p.prof_id)S.profId=p.prof_id;
+  S.tab=p.role==='profesor'?'inicio':'dashboard';
+  await loadFromSupabase(false);
+  if(p.role==='supervisor')await cargarPerfiles();
+  return true;
+}
+async function cerrarSesion(manual){
+  S.user=null;
+  try{if(sb)await sb.auth.signOut()}catch(_){}
+  S.data=emptyData();SNAP={};cloudReady=false;S.perfiles=[];S.ultimoCreado=null;
+  S.ad=null;S.actaVer=null;S.gSel=null;S.sesSel=null;S.docVer=null;S.cambClave=false;S.as={g:'',f:''};
+  try{localStorage.removeItem(LS)}catch(_){}
+  Object.keys(URLS).forEach(k=>delete URLS[k]);
+  setCloudStatus('Sesión cerrada',false);
+  render();window.scrollTo(0,0);
+  toast(manual?'Sesión cerrada':'Tu sesión terminó. Inicia sesión de nuevo.');
+}
+/* Llama a la función admin-usuarios (solo el supervisor puede) */
+async function llamarAdmin(body){
   if(!sb)throw new Error('Sin conexión con Supabase');
-  const {data,error}=await sb.functions.invoke('enviar-credenciales',{body:{id:u.id,clave:u.clave}});
-  if(error){let msg=error.message;try{const j=await error.context.json();if(j&&j.error)msg=j.error}catch(_){}throw new Error(msg)}
+  const {data,error}=await sb.functions.invoke('admin-usuarios',{body});
+  if(error){let m=error.message;try{const j=await error.context.json();if(j&&j.error)m=j.error}catch(_){}throw new Error(m)}
   if(!data||!data.ok)throw new Error((data&&data.error)||'Respuesta inesperada del servidor');
   return data;
 }
-function marcarCorreo(estado,detalle){if(!S.ultimoCreado)return;S.ultimoCreado.correoEstado=estado;S.ultimoCreado.correoDetalle=detalle||'';if(S.tab==='usuarios')render()}
-async function despacharCorreo(){
-  const u=S.ultimoCreado;if(!u)return;marcarCorreo('enviando');
-  try{await enviarCredenciales(u);marcarCorreo('enviado');toast('Correo de credenciales enviado a '+u.correo)}
-  catch(err){console.error('Correo de credenciales:',err);marcarCorreo('error',err.message||String(err));toast('No se pudo enviar el correo automático')}
-}
 
 /* ---------------- Estado e índices ---------------- */
-const S={data:load(),role:'profesor',tab:'inicio',profId:'p1',
+const S={data:emptyData(),role:'profesor',tab:'inicio',profId:'p1',
   gSel:null,crearGrupo:false,confirmInh:false,
   as:{g:'',f:''},asFotos:[],
   ad:null,actaVer:null,
@@ -565,12 +582,10 @@ function renderTabs(){
   $('tabs').innerHTML=TABS[S.role].map(([k,l])=>`<button type="button" id="tab-${k}" data-tab="${k}" ${S.tab===k?'aria-current="page"':''}>${l}${k==='asistencia'?badge:''}</button>`).join('');
 }
 /* ---------------- Inicio de sesión ---------------- */
-function guardarSesion(){try{S.user?sessionStorage.setItem(LS+'-sesion',JSON.stringify(S.user)):sessionStorage.removeItem(LS+'-sesion')}catch(e){}}
-function leerSesion(){try{const u=JSON.parse(sessionStorage.getItem(LS+'-sesion')||'null');if(u&&u.role){S.user=u;S.role=u.role;if(u.profId)S.profId=u.profId;S.tab=u.role==='profesor'?'inicio':'dashboard'}}catch(e){}}
-function nombreUsuario(){return S.user.role==='profesor'?prof(S.user.profId).nombre:S.user.nombre}
+function nombreUsuario(){return S.user.nombre||''}
 function renderUser(){
   const n=nombreUsuario();const ini=n.split(' ').filter(x=>x.length>3).map(x=>x[0].toUpperCase()).slice(0,2).join('');
-  $('userbox').innerHTML=`<div class="avatar" aria-hidden="true">${esc(ini)}</div><div class="who"><b>${esc(n)}</b><span>${S.user.role==='profesor'?'Profesor · '+esc(prof(S.user.profId).centros.join(', ')):'Supervisor'}</span></div><button type="button" class="btn sm" id="logout" data-do="logout">Cerrar sesión</button>`;
+  $('userbox').innerHTML=`<div class="avatar" aria-hidden="true">${esc(ini)}</div><div class="who"><b>${esc(n)}</b><span>${S.user.role==='profesor'?'Profesor · '+esc(prof(S.user.profId).centros.join(', ')):'Supervisor'}</span></div><button type="button" class="btn sm" id="cambclave" data-do="cambClave">Contraseña</button><button type="button" class="btn sm" id="logout" data-do="logout">Cerrar sesión</button>`;
 }
 function vLogin(){
   const side=`<div class="login-side"><div><h2>Seguimiento Escuelas Deportivas</h2><p style="margin-top:8px;opacity:.9">Registro de grupos, asistencia, actas y reportes del programa.</p></div>
@@ -578,8 +593,8 @@ function vLogin(){
       <p class="tiny" style="opacity:.85">Uso exclusivo del personal autorizado del programa.</p></div>`;
   return `<div class="login"><div class="login-card">${side}
     <form class="login-form" id="f-login" novalidate>
-      <div><h2>Iniciar sesión</h2><p class="muted small" style="margin-top:4px">Ingresa con el usuario asignado por el administrador</p></div>
-      <div class="field"><label class="lbl" for="lg-user">Usuario o correo</label><input type="text" id="lg-user" autocomplete="username" autocapitalize="none" spellcheck="false"></div>
+      <div><h2>Iniciar sesión</h2><p class="muted small" style="margin-top:4px">Ingresa con el correo y la contraseña que te asignó el administrador</p></div>
+      <div class="field"><label class="lbl" for="lg-user">Correo electrónico</label><input type="email" id="lg-user" autocomplete="username" autocapitalize="none" spellcheck="false"></div>
       <div class="field"><label class="lbl" for="lg-pass">Contraseña</label><div class="pwd"><input type="password" id="lg-pass" autocomplete="current-password" style="width:100%"><button type="button" id="lg-ver" data-do="verClave">Mostrar</button></div></div>
       <p class="err" id="err-login" role="alert"></p>
       <button type="submit" class="btn primary" id="lg-entrar" style="justify-content:center;padding-block:11px">Ingresar</button>
@@ -594,9 +609,19 @@ function render(){
   if(S.user.role==='profesor'&&S.user.profId)S.profId=S.user.profId;
   const mapaTab=S.role==='profesor'?{inicio:vInicio,grupos:vGrupos,asistencia:vAsistencia,actas:vActasProf,documentos:vDocsProf}:{dashboard:vDashboard,sesiones:vSesiones,reportes:vReportes,actas:vActasSup,evaluacion:vEvaluacion,documentos:vDocsSup,usuarios:vUsuarios};
   if(!mapaTab[S.tab])S.tab=S.role==='profesor'?'inicio':'dashboard';
-  const v=mapaTab[S.tab];
+  const v=S.cambClave?vCambClave:mapaTab[S.tab];
   $('app').innerHTML=v();
   if($('firma'))initFirma();
+}
+function vCambClave(){
+  return `<div class="row"><button type="button" class="btn link" id="clave-volver" data-do="cambClaveCerrar">← Volver</button></div>
+  <section class="panel" style="max-width:520px"><h2>Cambiar contraseña</h2><p class="muted small">Mínimo 8 caracteres, con letras y números.</p>
+  <form class="form" id="f-clave" novalidate style="grid-template-columns:1fr">
+    <div class="field"><label class="lbl" for="cc-1">Nueva contraseña</label><input type="password" id="cc-1" autocomplete="new-password"></div>
+    <div class="field"><label class="lbl" for="cc-2">Repite la contraseña</label><input type="password" id="cc-2" autocomplete="new-password"></div>
+    <p class="err" id="err-cc" role="alert"></p>
+    <div><button type="submit" class="btn primary" id="cc-guardar">Guardar contraseña</button></div>
+  </form></section>`;
 }
 function selProf(){return `<div class="row small"><label class="lbl" for="sel-prof">Ingresaste como</label><select id="sel-prof" style="width:auto">${S.data.profesores.map(p=>`<option value="${p.id}"${p.id===S.profId?' selected':''}>${esc(p.nombre)} · ${esc(p.centros.join(', '))}</option>`).join('')}</select><span class="muted tiny">En la versión real se entra con el correo institucional.</span></div>`}
 
@@ -897,9 +922,9 @@ const URLS={}; /* archivos cargados en esta sesión, para poder verlos */
 const btnVer=(doAttr,id,txt,extra)=>`<button type="button" class="btn sm" id="${doAttr}-${id}" data-do="${doAttr}" data-id="${id}" title="${txt}" ${extra||''}>${OJO}${txt}</button>`;
 function visorDoc(){
   const d=S.docVer&&S.data.documentos.find(x=>x.id===S.docVer);if(!d)return '';
-  const p=prof(d.profId);const u=URLS[d.id]||(d.url?{url:d.url,tipo:d.mime||''}:null);let cuerpo;
+  const p=prof(d.profId);const u=URLS[d.id]||null;let cuerpo;
   if(u&&u.tipo.startsWith('image/'))cuerpo=`<img src="${urlSegura(u.url)}" alt="${esc(d.nombre)}" style="max-width:100%;display:block;margin:0 auto;border-radius:6px">`;
-  else if(u&&u.tipo==='application/pdf')cuerpo=`<iframe class="visor-frame" sandbox="allow-same-origin allow-downloads" src="${urlSegura(u.url)}" title="${esc(d.nombre)}"></iframe>`;
+  else if(u&&u.tipo==='application/pdf')cuerpo=`<iframe class="visor-frame" src="${urlSegura(u.url)}" title="${esc(d.nombre)}"></iframe>`;
   else{const ts=d.tipo==='Plan mensual'?S.data.tareas.filter(t=>t.profId===d.profId&&t.fecha.slice(0,7)===d.mes).sort((a,b)=>a.fecha.localeCompare(b.fecha)):[];
     cuerpo=`<div class="visor-pag"><p class="tiny" style="color:#666;margin:0">Programa Escuelas Deportivas</p><h4>${esc(d.tipo)} · ${mesLabel(d.mes)}</h4><p class="small" style="margin:0">Profesor: <b>${esc(p.nombre)}</b> · Centros de interés: ${esc(p.centros.join(', '))}</p>
       ${ts.length?`<table><thead><tr><th>Fecha</th><th>Actividad</th><th>Descripción</th><th>Lugar</th></tr></thead><tbody>${ts.map(t=>`<tr><td>${fmtC(t.fecha)}</td><td>${esc(t.tipo)}</td><td>${esc(t.titulo)}</td><td>${esc(t.lugar)}</td></tr>`).join('')}</tbody></table>`:'<p class="small" style="color:#666;margin-top:14px">[Contenido del documento]</p>'}
@@ -1307,28 +1332,25 @@ function usuarioSimilarCorreo(usuario,correo){
   return min>=3 && (baseU.startsWith(baseP.slice(0,min)) || baseP.startsWith(baseU.slice(0,min)));
 }
 function mensajeCredenciales(u){
-  return `Hola ${u.nombre},\n\nSe ha creado tu cuenta en el sistema Seguimiento Escuelas Deportivas:\n\n• Enlace: https://fredinho07.github.io/registro-actas/\n• Rol: ${u.role==='supervisor'?'Supervisor':'Profesor (contratista)'}\n• Usuario: ${u.usuario}\n• Contraseña: ${u.clave}\n\nPor favor guarda estas credenciales en un lugar seguro.\n`;
+  return `Hola ${u.nombre},\n\nSe ha creado tu cuenta en el sistema Seguimiento Escuelas Deportivas:\n\n• Enlace: https://fredinho07.github.io/registro-actas/\n• Rol: ${u.role==='supervisor'?'Supervisor':'Profesor (contratista)'}\n• Usuario (correo): ${u.correo}\n• Contraseña: ${u.clave}\n\nPor favor guarda estas credenciales en un lugar seguro.\n`;
 }
 
 function vUsuarios(){
   if(S.role!=='supervisor')return '<div class="panel empty">Acceso restringido al supervisor.</div>';
-  const us=(S.data.usuarios||[]).slice().sort((a,b)=>(a.role===b.role?a.nombre.localeCompare(b.nombre):a.role==='supervisor'?-1:1));
+  const us=(S.perfiles||[]).slice().sort((a,b)=>(a.role===b.role?a.nombre.localeCompare(b.nombre):a.role==='supervisor'?-1:1));
   const ult=S.ultimoCreado;
   const mailto=ult?`mailto:${encodeURIComponent(ult.correo)}?subject=${encodeURIComponent('Tus credenciales · Seguimiento Escuelas Deportivas')}&body=${encodeURIComponent(mensajeCredenciales(ult))}`:'';
-  return `<div class="row between"><div><h2>Gestión de usuarios</h2><p class="muted small">Solo el supervisor/administrador puede crear, consultar o eliminar cuentas.</p></div><span class="pill azul">${us.length} cuenta${us.length===1?'':'s'} registrada${us.length===1?'':'s'}</span></div>
-  ${ult?(()=>{const est=ult.correoEstado;
-    const linea=est==='enviado'?`<span class="pill dot verde">Correo enviado a ${esc(ult.correo)}</span>`:est==='enviando'?'<span class="pill azul">Enviando correo…</span>':est==='error'?`<span class="pill dot rojo">No se envió el correo</span> <span class="tiny" style="color:var(--bad)">${esc(ult.correoDetalle)}</span>`:'';
-    return `<section class="panel" style="border-color:var(--ok);background:var(--ok-soft)">
-    <div class="row between"><div><h3 style="color:var(--ok)">✓ Usuario creado: ${esc(ult.nombre)}</h3><p class="small">Correo: <b>${esc(ult.correo)}</b> · Usuario: <code>${esc(ult.usuario)}</code> · Contraseña: <code>${esc(ult.clave)}</code></p><div class="row" style="margin-top:6px">${linea}</div></div>
-    <div class="row">${est==='error'?`<button type="button" class="btn ok" data-do="reenviarCred">↻ Reintentar envío</button><a class="btn" href="${mailto}">✉ Enviar desde mi correo</a>`:''}<button type="button" class="btn" data-do="copiarCred">Copiar mensaje</button><button type="button" class="btn link" data-do="cerrarCred">Cerrar</button></div></div>
-    <p class="tiny muted">La contraseña solo se muestra ahora: en la base queda guardada cifrada (hash) y no se puede volver a consultar.${est==='error'?' Si el envío automático falla, usa <b>Enviar desde mi correo</b>.':''}</p>
-  </section>`})():''}
+  return `<div class="row between"><div><h2>Gestión de usuarios</h2><p class="muted small">Solo el supervisor puede crear o eliminar cuentas. Se ingresa con el correo y la contraseña.</p></div><span class="pill azul">${us.length} cuenta${us.length===1?'':'s'} registrada${us.length===1?'':'s'}</span></div>
+  ${ult?`<section class="panel" style="border-color:var(--ok);background:var(--ok-soft)">
+    <div class="row between"><div><h3 style="color:var(--ok)">✓ Usuario creado: ${esc(ult.nombre)}</h3><p class="small">Correo (usuario): <b>${esc(ult.correo)}</b> · Contraseña: <code>${esc(ult.clave)}</code></p></div>
+    <div class="row"><a class="btn ok" href="${mailto}">✉ Enviar desde mi correo</a><button type="button" class="btn" data-do="copiarCred">Copiar mensaje</button><button type="button" class="btn link" data-do="cerrarCred">Cerrar</button></div></div>
+    <p class="tiny muted">La contraseña solo se muestra ahora; después no se puede volver a consultar. Entrégala por un medio seguro: la persona puede cambiarla desde el botón "Contraseña".</p>
+  </section>`:''}
   <section class="panel"><header><h3>Crear nuevo usuario</h3></header>
     <form class="form" id="f-admin-user" novalidate>
       <div class="field"><label class="lbl" for="au-nombre">Nombre completo</label><input type="text" id="au-nombre" placeholder="Ej. Laura Méndez" required></div>
       <div class="field"><label class="lbl" for="au-role">Rol / permisos</label><select id="au-role"><option value="profesor">Profesor (contratista)</option><option value="supervisor">Supervisor (administrador)</option></select></div>
-      <div class="field"><label class="lbl" for="au-correo">Correo electrónico</label><input type="email" id="au-correo" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Ej. laura.mendez@gmail.com" required><span class="tiny muted">Dominios verificados: @gmail.com, @hotmail.com, @outlook.com, @yahoo.com, @icloud.com, *.gov.co, *.edu.co</span></div>
-      <div class="field"><label class="lbl" for="au-user">Usuario (basado en el correo)</label><input type="text" id="au-user" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Se llena desde el correo" required></div>
+      <div class="field"><label class="lbl" for="au-correo">Correo electrónico (será el usuario)</label><input type="email" id="au-correo" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Ej. laura.mendez@gmail.com" required><span class="tiny muted">Dominios verificados: @gmail.com, @hotmail.com, @outlook.com, @yahoo.com, @icloud.com, *.gov.co, *.edu.co</span></div>
       <div class="field"><label class="lbl" for="au-pass">Contraseña inicial</label><input type="text" id="au-pass" autocomplete="off" placeholder="Mínimo 8 caracteres (letras y números)" required></div>
       <p class="err field full" id="err-au" role="alert"></p>
       <div class="field full"><button type="submit" class="btn primary" id="au-crear">+ Crear usuario</button></div>
@@ -1376,14 +1398,16 @@ function tomarGeo(cb,ref){
 }
 
 /* ================= Eventos ================= */
-function go(tab){pilaScroll.length=0;S.tab=tab;S.docVer=null;S.gSel=null;S.actaVer=null;S.sesSel=null;S.confirmInh=false;render();window.scrollTo(0,0)}
+function go(tab){pilaScroll.length=0;S.tab=tab;S.cambClave=false;S.docVer=null;S.gSel=null;S.actaVer=null;S.sesSel=null;S.confirmInh=false;render();window.scrollTo(0,0)}
 document.addEventListener('click',e=>{
   const tb=e.target.closest('[data-tab]');if(tb){if(tb.dataset.tab!=='actas')S.ad=null;go(tb.dataset.tab);return}
   const el=e.target.closest('[data-do]');if(!el)return;const d=el.dataset.do;const D=S.data;
   if(ABRE.includes(d))pilaScroll.push(window.scrollY);
   switch(d){
     case 'syncNow':loadFromSupabase(true);break;
-    case 'logout':try{localStorage.removeItem(LS)}catch(_){}S.user=null;S.ad=null;S.actaVer=null;S.gSel=null;S.sesSel=null;S.as={g:'',f:''};guardarSesion();render();window.scrollTo(0,0);toast('Sesión cerrada');break;
+    case 'logout':cerrarSesion(true);break;
+    case 'cambClave':S.cambClave=true;render();window.scrollTo(0,0);break;
+    case 'cambClaveCerrar':S.cambClave=false;render();break;
     case 'verClave':{const p=$('lg-pass');const ver=p.type==='password';p.type=ver?'text':'password';el.textContent=ver?'Ocultar':'Mostrar';break;}
     case 'irAsistencia':S.as={g:el.dataset.g,f:el.dataset.f};S.asFotos=[];go('asistencia');break;
     case 'asFecha':S.as.f=el.dataset.f;render();break;
@@ -1424,8 +1448,11 @@ document.addEventListener('click',e=>{
     case 'corregirActa':{const a=D.actas.find(x=>x.id===el.dataset.id);S.ad=Object.assign(JSON.parse(JSON.stringify(a)),{editId:a.id,obsPrev:a.obs});render();window.scrollTo(0,0);break;}
     case 'copiarCred':{if(S.ultimoCreado){const txt=mensajeCredenciales(S.ultimoCreado);try{navigator.clipboard.writeText(txt).then(()=>toast('Mensaje copiado al portapapeles'),()=>toast('No se pudo copiar'))}catch(_){toast('No se pudo copiar')}}break;}
     case 'cerrarCred':{S.ultimoCreado=null;render();break;}
-    case 'reenviarCred':despacharCorreo();break;
-    case 'delUsuario':{if(S.role!=='supervisor'){toast('Acción solo permitida al supervisor');break}const uidDel=el.dataset.id;if(S.user&&S.user.id===uidDel){toast('No puedes eliminar tu propia cuenta');break}const uObj=(D.usuarios||[]).find(x=>x.id===uidDel);if(!uObj)break;D.usuarios=D.usuarios.filter(x=>x.id!==uidDel);save();render();toast('Usuario '+uObj.usuario+' eliminado');break;}
+    case 'delUsuario':{if(S.role!=='supervisor'){toast('Acción solo permitida al supervisor');break}
+      const idDel=el.dataset.id;if(S.user&&S.user.id===idDel){toast('No puedes eliminar tu propia cuenta');break}
+      const uObj=(S.perfiles||[]).find(x=>x.id===idDel);if(!uObj)break;
+      if(!confirm('¿Eliminar la cuenta de '+uObj.nombre+'? Ya no podrá ingresar. Sus grupos, sesiones y actas se conservan.'))break;
+      llamarAdmin({accion:'eliminar',id:idDel}).then(async()=>{await cargarPerfiles();render();toast('Usuario '+uObj.usuario+' eliminado')}).catch(err=>toast('No se pudo eliminar: '+(err.message||err)));break;}
     case 'validarActa':case 'devolverActa':{if(S.role!=='supervisor'){toast('Acción solo permitida al supervisor');break}
       const a=D.actas.find(x=>x.id===S.actaVer);const obs=($('val-obs')||{value:''}).value.trim();
       if(d==='devolverActa'&&!obs){setErr('err-val','Escribe qué debe corregir el profesor.');return}
@@ -1441,7 +1468,7 @@ document.addEventListener('click',e=>{
     case 'quitarAct':{D.tareas=D.tareas.filter(x=>x.id!==el.dataset.t);save();render();toast('Actividad quitada del plan');break;}
     case 'saFiltro':S.sa.filtro=el.dataset.f;render();break;
     case 'verSesionDesde':S.sesSel=el.dataset.id;S.volverA='actas';S.tab='sesiones';render();window.scrollTo(0,0);break;
-    case 'verDoc':S.docVer=el.dataset.id;render();const v=$('visor');if(v)v.scrollIntoView({behavior:'smooth',block:'start'});break;
+    case 'verDoc':abrirDoc(el.dataset.id,false);break;
     case 'cerrarDoc':S.docVer=null;render();break;
     case 'verActaIr':S.tab='actas';S.ad=null;S.actaVer=el.dataset.id;render();window.scrollTo(0,0);break;
     case 'subirActaIr':{const t=D.tareas.find(x=>x.id===el.dataset.t);S.tab='actas';S.actaVer=null;S.ad=nuevaActa(t);render();window.scrollTo(0,0);break;}
@@ -1449,7 +1476,7 @@ document.addEventListener('click',e=>{
     case 'evProf':S.ev.prof=el.dataset.id;S.docVer=null;render();window.scrollTo(0,0);break;
     case 'evVolver':S.ev.prof=null;S.docVer=null;render();volverScroll();break;
     case 'volverEval':S.actaVer=null;render();volverScroll();break;
-    case 'evDoc':S.docVer=S.docVer===el.dataset.id?null:el.dataset.id;render();{const v=$('visor');if(v)v.scrollIntoView({behavior:'smooth',block:'start'})}break;
+    case 'evDoc':abrirDoc(el.dataset.id,true);break;
     case 'evGuardar':{if(S.role!=='supervisor'){toast('Acción solo permitida al supervisor');break}const pid=S.ev.prof,mes=S.ev.mes;const c=(document.querySelector('input[name="evc"]:checked')||{}).value;const obs=$('ev-obs').value.trim(),comp=$('ev-comp').value.trim(),nota=+$('ev-nota').value;const cerrar=el.dataset.cerrar==='1';
       if(cerrar&&!c){setErr('err-ev','Elige el concepto del mes.');break}
       if(cerrar&&c!=='cumple'&&!obs){setErr('err-ev','Escribe las observaciones: el concepto no es "Cumple".');break}
@@ -1537,56 +1564,44 @@ document.addEventListener('change',e=>{
     case 'rg-mes':S.rg.mes=t.value;render();return;
     case 'rep-grupo':S.rep.grupo=t.value;render();return;
   }
-  if(t.dataset.up&&t.files[0]){const f=t.files[0];const k=S.docMes;const tipoDoc=t.dataset.up;D.documentos=D.documentos.filter(d=>!(d.profId===S.profId&&d.mes===k&&d.tipo===tipoDoc));const nid=uid('d');try{URLS[nid]={url:URL.createObjectURL(f),tipo:f.type||''}}catch(_){}const docObj={id:nid,profId:S.profId,mes:k,tipo:tipoDoc,nombre:f.name,tam:f.size,fecha:HOY,mime:f.type||'',url:''};D.documentos.push(docObj);save();render();toast('Subiendo '+tipoDoc+'…');subirDocStorage(f,S.profId,k).then(url=>{if(url){docObj.url=url;save();toast(tipoDoc==='Plan mensual'?'Plan guardado en la nube. Registra abajo sus actividades':tipoDoc+' guardado en la nube')}}).catch(err=>{console.error(err);toast('Guardado local (error al subir archivo: '+(err.message||err)+')')})}
+  if(t.dataset.up&&t.files[0]){const f=t.files[0];const k=S.docMes;const tipoDoc=t.dataset.up;D.documentos=D.documentos.filter(d=>!(d.profId===S.profId&&d.mes===k&&d.tipo===tipoDoc));const nid=uid('d');try{URLS[nid]={url:URL.createObjectURL(f),tipo:f.type||''}}catch(_){}const docObj={id:nid,profId:S.profId,mes:k,tipo:tipoDoc,nombre:f.name,tam:f.size,fecha:HOY,mime:f.type||'',path:''};D.documentos.push(docObj);save();render();toast('Subiendo '+tipoDoc+'…');subirDocStorage(f,S.profId,k).then(path=>{if(path){docObj.path=path;save();toast(tipoDoc==='Plan mensual'?'Plan guardado en la nube. Registra abajo sus actividades':tipoDoc+' guardado en la nube')}}).catch(err=>{console.error(err);toast('Guardado local (error al subir archivo: '+(err.message||err)+')')})}
 });
 document.addEventListener('submit',e=>{
   e.preventDefault();const D=S.data;
   if(e.target.id==='f-login'){
     const u=$('lg-user').value.trim().toLowerCase(),p=$('lg-pass').value;
-    if(!u||!p){setErr('err-login','Escribe tu usuario y tu contraseña.');return}
-    const acc=(D.usuarios||[]).find(x=>x.usuario===u||(x.correo&&x.correo.toLowerCase()===u));
+    if(!u||!p){setErr('err-login','Escribe tu correo y tu contraseña.');return}
+    if(!sb){setErr('err-login','No hay conexión con Supabase. Recarga la página.');return}
     const btn=$('lg-entrar');btn.disabled=true;
     (async()=>{
-      let ok=false;
-      try{
-        if(acc&&acc.claveHash&&acc.sal)ok=igualSeguro(await hashClave(p,acc.sal),acc.claveHash);
-        else if(acc&&acc.clave!=null){ok=igualSeguro(acc.clave,p); /* cuenta antigua: se migra al hash */
-          if(ok){acc.sal=nuevaSal();acc.claveHash=await hashClave(p,acc.sal);delete acc.clave;save()}}
-      }catch(err){console.error(err)}
-      btn.disabled=false;
-      if(!ok){setErr('err-login','Usuario o contraseña incorrectos. Revisa e intenta de nuevo.');$('lg-pass').value='';$('lg-pass').focus();return}
-      S.user={id:acc.id,usuario:acc.usuario,correo:acc.correo,role:acc.role,nombre:acc.nombre,profId:acc.profId};S.role=acc.role;if(acc.profId)S.profId=acc.profId;guardarSesion();
-      S.ad=null;S.as={g:'',f:''};go(acc.role==='profesor'?'inicio':'dashboard');toast('Bienvenido, '+nombreUsuario().split(' ')[0]);
+      const {error}=await sb.auth.signInWithPassword({email:u,password:p});
+      let ok=false;if(!error)ok=await entrarConSesion();
+      if(!ok){const b=$('lg-entrar');if(b)b.disabled=false;setErr('err-login',error?'Correo o contraseña incorrectos. Revisa e intenta de nuevo.':'Tu cuenta no tiene un perfil asignado. Pídele al supervisor que lo cree.');const lp=$('lg-pass');if(lp){lp.value='';lp.focus()}return}
+      go(S.role==='profesor'?'inicio':'dashboard');toast('Bienvenido, '+nombreUsuario().split(' ')[0]);
     })();
+    return;
+  }
+  if(e.target.id==='f-clave'){
+    const a=$('cc-1').value,b=$('cc-2').value;
+    if(a.length<8||!/[A-Za-z]/.test(a)||!/\d/.test(a)){setErr('err-cc','La contraseña debe tener mínimo 8 caracteres e incluir letras y números.');return}
+    if(a!==b){setErr('err-cc','Las dos contraseñas no coinciden.');return}
+    (async()=>{const {error}=await sb.auth.updateUser({password:a});if(error){setErr('err-cc','No se pudo cambiar la contraseña: '+error.message);return}S.cambClave=false;render();toast('Contraseña actualizada')})();
     return;
   }
   if(e.target.id==='f-admin-user'){
     if(S.role!=='supervisor'){setErr('err-au','Solo el supervisor puede crear usuarios.');return}
-    const nombre=$('au-nombre').value.trim(),role=$('au-role').value,correo=$('au-correo').value.trim().toLowerCase(),u=$('au-user').value.trim().toLowerCase(),p=$('au-pass').value;
-    if(!nombre||!correo||!u||!p){setErr('err-au','Completa nombre, correo, usuario y contraseña.');return}
+    const nombre=$('au-nombre').value.trim(),role=$('au-role').value,correo=$('au-correo').value.trim().toLowerCase(),p=$('au-pass').value;
+    if(!nombre||!correo||!p){setErr('err-au','Completa nombre, correo y contraseña.');return}
     if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)){setErr('err-au','El correo electrónico no tiene un formato válido.');return}
     if(!dominioValido(correo)){setErr('err-au','El dominio de correo no está en la lista de dominios verificados (ej. @gmail.com, @hotmail.com, @outlook.com, @yahoo.com, @icloud.com, *.gov.co, *.edu.co).');return}
-    if(!usuarioSimilarCorreo(u,correo)){setErr('err-au','El usuario debe coincidir o ser similar a la primera parte del correo ('+sugerirUsuario(correo)+').');return}
     if(p.length<8||!/[A-Za-z]/.test(p)||!/\d/.test(p)){setErr('err-au','La contraseña debe tener mínimo 8 caracteres e incluir letras y números.');return}
-    if(!D.usuarios)D.usuarios=[];
-    if(D.usuarios.some(x=>x.usuario===u)){setErr('err-au','Ese usuario ya existe.');return}
-    if(D.usuarios.some(x=>x.correo&&x.correo.toLowerCase()===correo)){setErr('err-au','Ya existe un usuario con ese correo.');return}
-    let profId=null;
-    if(role==='profesor'){
-      profId=uid('p');
-      D.profesores.push({id:profId,nombre,centros:[],correo});
-    }
     $('au-crear').disabled=true;
     (async()=>{
       try{
-        const sal=nuevaSal();const claveHash=await hashClave(p,sal);
-        const nuevo={id:uid('u'),usuario:u,correo,claveHash,sal,role,nombre,profId,creadoEn:new Date().toISOString()};
-        D.usuarios.push(nuevo);
-        S.ultimoCreado={id:nuevo.id,usuario:u,correo,clave:p,role,nombre,correoEstado:'enviando'};
-        render();
-        await save(); /* el registro debe existir en Supabase antes de llamar a la función */
-        toast('Usuario creado: '+u);
-        await despacharCorreo();
+        const r=await llamarAdmin({accion:'crear',nombre,role,correo,clave:p});
+        S.ultimoCreado={id:r.id,usuario:r.usuario,correo,clave:p,role,nombre};
+        await cargarPerfiles();await loadFromSupabase(false);
+        toast('Usuario creado: '+correo);
       }catch(err){console.error(err);setErr('err-au','No se pudo crear el usuario: '+(err.message||err));const b=$('au-crear');if(b)b.disabled=false}
     })();
     return;
@@ -1607,9 +1622,13 @@ document.addEventListener('submit',e=>{
     save();render();const det=document.querySelector('details');if(det)det.open=true;const n=$('in-nombre');if(n)n.focus();toast('Persona inscrita');
   }
 });
-reindex();leerSesion();
+reindex();
+try{localStorage.removeItem(LS)}catch(_){}
 render();
-loadFromSupabase(false);
+if(sb){
+  sb.auth.onAuthStateChange(ev=>{if(ev==='SIGNED_OUT'&&S.user)setTimeout(()=>cerrarSesion(false),0)});
+  entrarConSesion().then(ok=>{if(!ok)setCloudStatus('Inicia sesión para ver los datos',false)}).catch(err=>{console.error(err);setCloudStatus('Error de conexión con Supabase',true)});
+}else setCloudStatus('Sin librería de Supabase',true);
 })();
 </script>
 </body>
