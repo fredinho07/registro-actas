@@ -112,6 +112,7 @@ textarea{min-height:64px;resize:vertical}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:5px 12px;cursor:pointer;font-size:.85rem;background:var(--surface)}
 .chip input{accent-color:var(--accent)}
+.mapa-loc{position:relative;z-index:0;isolation:isolate;height:min(68vh,460px);min-height:300px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--surface-2)}
 .tablebox{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r);background:var(--surface)}
 table{border-collapse:collapse;width:100%;font-size:.86rem}
 th,td{padding:9px 11px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
@@ -211,6 +212,8 @@ tr.tot td{font-weight:700;background:var(--surface-2,rgba(0,0,0,.03))}
 .legend .forma i{background:var(--muted)}
 #print{display:none}
 @media print{
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .acta-doc img.firma{display:block!important;visibility:visible!important}
   .acta-doc.salto{break-before:page}
   @page{size:landscape;margin:8mm}
   body>*:not(#print){display:none!important}
@@ -619,6 +622,7 @@ function render(){
   const v=S.cambClave?vCambClave:mapaTab[S.tab];
   $('app').innerHTML=v();
   if($('firma'))initFirma();
+  if($('mapa-loc'))initMapa();
 }
 function vCambClave(){
   return `<div class="row"><button type="button" class="btn link" id="clave-volver" data-do="cambClaveCerrar">← Volver</button></div>
@@ -756,6 +760,7 @@ function vAsistencia(){
       <div class="field"><label class="lbl" for="as-tema">Tema o contenido de la sesión</label><input type="text" id="as-tema" placeholder="Ej. Fundamentos técnicos de pase"></div>
       <label class="check field full" for="as-nov"><input type="checkbox" id="as-nov"><span>Se presentó alguna novedad en la sesión (accidente, clima, escenario ocupado…)</span></label>
       <div class="field full"><label class="lbl" for="as-novtxt">Describe la novedad</label><textarea id="as-novtxt" placeholder="Opcional"></textarea></div>
+      <div class="field full"><span class="lbl">Ubicación al registrar<span class="req" aria-hidden="true">*</span></span><div class="row small" id="as-geo">${geoAsisHtml()}</div><span class="tiny muted">Se registra el lugar desde donde guardas la lista. Si no la tomas antes, se toma sola al guardar.</span></div>
       <div class="field full"><span class="lbl">Fotos de la sesión</span><div class="row"><label class="btn sm" for="as-fotos">📷 Agregar fotos</label><input type="file" id="as-fotos" accept="image/*" multiple hidden><span class="tiny muted">En el celular abre la cámara.</span></div><div class="thumbs" id="as-thumbs">${thumbsEdit('as')}</div></div>
     </div>
     <div class="note">Si guardas ahora, el registro queda ${semPill(sp)}.</div>
@@ -800,8 +805,8 @@ function vActasProf(){
 }
 function tablaActas(as,conProf){
   if(!as.length)return '<div class="empty">Aún no hay actas.</div>';
-  return `<div class="tablebox"><table><thead><tr><th>Fecha</th>${conProf?'<th>Profesor</th>':''}<th>Objeto de la reunión</th><th class="num">Asistentes</th><th class="num">Fotos</th><th>Subida</th><th>Estado</th><th></th></tr></thead><tbody>
-  ${as.map(a=>`<tr class="click" tabindex="0" data-do="verActa" data-id="${a.id}"><td>${fmt(a.fecha)}</td>${conProf?`<td>${esc(prof(a.profId).nombre)}</td>`:''}<td class="wrapcell">${esc(a.objeto)}${a.tareaId?'':' <span class="pill gris">No programada</span>'}</td><td class="num">${a.asistentes.length}</td><td class="num">${a.fotos.length||a.nFotos||0}</td><td>${fmt(a.creado)}</td><td>${actaPill(a)}</td><td><span class="btn sm">${OJO}Ver acta</span></td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="tablebox"><table><thead><tr><th>Fecha</th>${conProf?'<th>Profesor</th>':''}<th>Objeto de la reunión</th><th class="num">Asistentes</th><th class="num">Fotos</th><th>Subida</th>${conProf?'<th>Ubicación</th>':''}<th>Estado</th><th></th></tr></thead><tbody>
+  ${as.map(a=>`<tr class="click" tabindex="0" data-do="verActa" data-id="${a.id}"><td>${fmt(a.fecha)}</td>${conProf?`<td>${esc(prof(a.profId).nombre)}</td>`:''}<td class="wrapcell">${esc(a.objeto)}${a.tareaId?'':' <span class="pill gris">No programada</span>'}</td><td class="num">${a.asistentes.length}</td><td class="num">${a.fotos.length||a.nFotos||0}</td><td>${fmt(a.creado)}</td>${conProf?`<td>${geoPill(a.geo)}</td>`:''}<td>${actaPill(a)}</td><td><span class="btn sm">${OJO}Ver acta</span></td></tr>`).join('')}</tbody></table></div>`;
 }
 function formActa(){
   const a=S.ad;const v=k=>esc(a[k]||'');
@@ -849,11 +854,46 @@ function formActa(){
   <p class="err" id="err-acta" role="alert"></p>
   <div class="row"><button type="button" class="btn primary" id="acta-guardar" data-do="guardarActa">Guardar y generar acta</button><button type="button" class="btn" id="acta-cancelar" data-do="cancelActa">Cancelar</button></div>`;
 }
-function geoHtml(g){return g?`<code class="small">${g.lat.toFixed(5)}, ${g.lng.toFixed(5)}</code> <span class="pill ${g.sim?'amarillo':'verde'}">${g.sim?'Aproximada (demo)':'GPS'}</span>`:'<button type="button" class="btn sm" id="ad-geo-btn" data-do="geoActa">📍 Tomar ubicación</button>'}
+/* Límite de la localidad de San Cristóbal (Bogotá), tomado de OpenStreetMap (relación 4740231); [lat,lng] */
+const LOC_SC=[[4.56392,-74.10619],[4.56278,-74.10568],[4.56031,-74.10370],[4.55723,-74.10255],[4.55639,-74.10196],[4.55469,-74.10196],[4.55291,-74.10243],[4.55247,-74.10273],[4.55145,-74.10267],[4.55064,-74.10297],[4.54986,-74.10303],[4.54911,-74.10285],[4.54716,-74.10313],[4.54592,-74.10228],[4.54606,-74.10178],[4.54534,-74.10065],[4.54528,-74.10026],[4.54481,-74.09974],[4.54364,-74.09927],[4.54316,-74.09857],[4.54233,-74.09841],[4.54149,-74.09777],[4.54122,-74.09783],[4.54040,-74.09879],[4.54018,-74.09866],[4.53917,-74.09792],[4.53991,-74.09706],[4.54018,-74.09705],[4.54010,-74.09688],[4.53922,-74.09659],[4.53910,-74.09624],[4.53763,-74.09551],[4.53678,-74.09560],[4.53513,-74.09490],[4.53494,-74.09509],[4.53397,-74.09502],[4.53374,-74.09524],[4.53170,-74.09498],[4.52943,-74.09443],[4.52825,-74.09385],[4.52770,-74.09459],[4.52706,-74.09441],[4.52530,-74.09460],[4.52527,-74.09439],[4.52457,-74.09407],[4.52443,-74.09372],[4.52411,-74.09353],[4.52259,-74.09384],[4.52024,-74.09398],[4.51983,-74.09373],[4.51730,-74.09427],[4.51743,-74.09015],[4.51785,-74.09057],[4.51966,-74.09105],[4.51834,-74.08426],[4.51928,-74.08410],[4.52017,-74.08680],[4.52032,-74.08679],[4.52058,-74.08726],[4.52096,-74.08705],[4.52127,-74.08756],[4.52176,-74.08759],[4.52289,-74.08680],[4.52482,-74.08446],[4.52778,-74.08312],[4.52692,-74.08104],[4.52685,-74.08037],[4.52733,-74.08013],[4.52799,-74.08025],[4.52989,-74.08232],[4.53240,-74.08126],[4.53216,-74.08110],[4.53222,-74.08074],[4.53308,-74.08043],[4.53363,-74.08049],[4.53374,-74.08034],[4.53309,-74.08000],[4.53246,-74.08011],[4.53203,-74.07969],[4.53156,-74.07987],[4.53067,-74.07943],[4.53004,-74.07950],[4.53008,-74.07921],[4.53137,-74.07850],[4.53224,-74.07845],[4.53231,-74.07774],[4.53171,-74.07706],[4.53197,-74.07672],[4.53187,-74.07657],[4.53086,-74.07703],[4.53032,-74.07750],[4.52974,-74.07757],[4.52911,-74.07828],[4.52844,-74.07815],[4.52819,-74.07881],[4.52769,-74.07917],[4.52691,-74.07876],[4.52703,-74.07847],[4.52753,-74.07849],[4.52738,-74.07738],[4.52793,-74.07664],[4.52778,-74.07623],[4.52804,-74.07598],[4.52813,-74.07462],[4.52840,-74.07415],[4.52906,-74.07412],[4.52926,-74.07384],[4.52881,-74.07328],[4.52871,-74.07230],[4.52945,-74.07015],[4.52858,-74.06874],[4.52791,-74.06868],[4.52696,-74.06892],[4.52524,-74.06989],[4.52437,-74.07010],[4.52373,-74.06959],[4.52341,-74.06987],[4.52296,-74.07077],[4.52241,-74.07073],[4.52012,-74.07129],[4.51971,-74.07185],[4.51578,-74.07199],[4.51485,-74.07191],[4.51446,-74.07151],[4.51421,-74.07066],[4.51366,-74.07035],[4.51292,-74.07029],[4.51153,-74.07067],[4.51106,-74.07001],[4.51180,-74.06903],[4.51074,-74.06867],[4.50986,-74.06864],[4.51023,-74.06774],[4.50984,-74.06734],[4.51048,-74.06644],[4.51053,-74.06564],[4.51100,-74.06469],[4.51028,-74.06421],[4.51103,-74.06375],[4.51066,-74.06309],[4.51119,-74.06289],[4.51093,-74.06230],[4.51164,-74.06157],[4.51111,-74.06103],[4.51097,-74.06037],[4.51041,-74.05991],[4.50887,-74.05730],[4.50898,-74.05618],[4.50918,-74.05608],[4.50946,-74.05631],[4.50944,-74.05519],[4.50970,-74.05428],[4.51050,-74.05391],[4.51109,-74.05331],[4.51230,-74.05159],[4.51239,-74.04893],[4.51275,-74.04834],[4.51176,-74.04689],[4.51140,-74.04568],[4.51164,-74.04172],[4.51264,-74.04144],[4.51878,-74.04111],[4.51990,-74.04019],[4.52102,-74.03976],[4.52252,-74.03971],[4.52463,-74.03875],[4.52807,-74.03797],[4.53098,-74.03680],[4.53249,-74.03645],[4.53372,-74.03571],[4.53507,-74.03544],[4.53592,-74.03486],[4.53781,-74.03407],[4.53817,-74.03341],[4.53982,-74.03154],[4.54031,-74.03121],[4.54166,-74.03080],[4.54517,-74.03098],[4.54603,-74.03074],[4.54721,-74.02933],[4.54752,-74.02858],[4.55022,-74.02806],[4.55201,-74.02745],[4.55241,-74.02744],[4.55355,-74.02825],[4.55626,-74.02925],[4.55679,-74.02904],[4.55780,-74.02912],[4.55870,-74.02883],[4.56108,-74.02951],[4.56214,-74.02940],[4.56268,-74.02970],[4.56322,-74.03094],[4.56644,-74.03150],[4.56821,-74.03235],[4.57007,-74.03204],[4.57046,-74.03246],[4.57138,-74.03265],[4.57239,-74.03379],[4.57253,-74.03497],[4.57187,-74.03515],[4.57151,-74.03553],[4.57135,-74.03614],[4.57237,-74.03685],[4.57209,-74.03760],[4.57159,-74.03793],[4.57259,-74.03878],[4.57241,-74.03975],[4.57206,-74.03984],[4.57163,-74.04075],[4.57224,-74.04103],[4.57256,-74.04156],[4.57201,-74.04232],[4.57216,-74.04268],[4.57207,-74.04346],[4.57216,-74.04411],[4.57285,-74.04526],[4.57316,-74.04547],[4.57351,-74.04651],[4.57359,-74.04887],[4.57421,-74.04935],[4.57459,-74.05010],[4.57505,-74.05198],[4.57750,-74.05500],[4.57791,-74.05575],[4.57860,-74.05883],[4.57948,-74.06070],[4.58026,-74.06186],[4.58199,-74.06313],[4.58243,-74.06369],[4.58278,-74.06513],[4.58352,-74.06558],[4.58340,-74.06578],[4.58358,-74.06618],[4.58352,-74.06637],[4.58274,-74.06652],[4.58268,-74.06723],[4.58229,-74.06699],[4.58129,-74.06694],[4.58079,-74.06758],[4.58088,-74.06827],[4.58023,-74.06883],[4.57834,-74.06995],[4.57763,-74.07004],[4.57756,-74.07030],[4.57781,-74.07061],[4.57648,-74.07153],[4.57774,-74.07188],[4.57794,-74.07212],[4.57681,-74.07285],[4.57765,-74.07292],[4.57646,-74.07438],[4.57732,-74.07529],[4.57772,-74.07547],[4.57855,-74.07542],[4.57953,-74.07729],[4.58039,-74.07780],[4.58092,-74.07763],[4.58084,-74.07802],[4.58130,-74.07843],[4.58277,-74.07911],[4.58603,-74.08112],[4.58745,-74.08299],[4.58819,-74.08365],[4.58836,-74.08353],[4.58934,-74.08488],[4.58527,-74.08759],[4.57578,-74.09458],[4.56643,-74.10306],[4.56497,-74.10433],[4.56483,-74.10423],[4.56437,-74.10490],[4.56392,-74.10619]];
+const LOC_BB={la0:4.5088,la1:4.5894,lo0:-74.1062,lo1:-74.0274};
+function enLocalidad(q){let c=false;const n=LOC_SC.length;for(let i=0,j=n-1;i<n;j=i++){const yi=LOC_SC[i][0],xi=LOC_SC[i][1],yj=LOC_SC[j][0],xj=LOC_SC[j][1];if((xi>q.lng)!==(xj>q.lng)&&q.lat<(yj-yi)*(q.lng-xi)/(xj-xi)+yi)c=!c}return c}
+function distBordeLoc(q){const k=111320,cs=Math.cos(q.lat*Math.PI/180);let m=Infinity;
+  for(let i=0;i<LOC_SC.length-1;i++){const ax=(LOC_SC[i][1]-q.lng)*k*cs,ay=(LOC_SC[i][0]-q.lat)*k,bx=(LOC_SC[i+1][1]-q.lng)*k*cs,by=(LOC_SC[i+1][0]-q.lat)*k;
+    const dx=bx-ax,dy=by-ay,l2=dx*dx+dy*dy;let t=l2?-(ax*dx+ay*dy)/l2:0;t=Math.max(0,Math.min(1,t));const px=ax+t*dx,py=ay+t*dy;m=Math.min(m,Math.hypot(px,py))}
+  return Math.round(m)}
+/* Dentro de la localidad, o a menos de 150 m del límite (o del margen de error del GPS) */
+function geoOk(g){return !!g&&(g.fuera==null||g.fuera<=Math.max(150,g.prec||0))}
+const MSG_FUERA=g=>'Tu ubicación está fuera de la localidad de San Cristóbal (a '+fmtDist(g.fuera)+' del límite). La actividad presencial solo se registra dentro de la localidad.';
+function distM(a,b){const R=6371000,r=x=>x*Math.PI/180,dl=r(b.lat-a.lat),dn=r(b.lng-a.lng);const h=Math.sin(dl/2)**2+Math.cos(r(a.lat))*Math.cos(r(b.lat))*Math.sin(dn/2)**2;return Math.round(2*R*Math.asin(Math.sqrt(h)))}
+const fmtDist=m=>m>=1000?(m/1000).toFixed(1)+' km':m+' m';
+function geoPill(g){
+  if(!g)return '<span class="pill gris">Sin ubicación</span>';
+  if(g.sim)return '<span class="pill amarillo">Aproximada (demo)</span>';
+  if(g.fuera>0&&!geoOk(g))return '<span class="pill rojo">Fuera de San Cristóbal · a '+fmtDist(g.fuera)+'</span>';
+  if(g.dist==null)return '<span class="pill verde">GPS</span>';
+  return g.dist<=300?'<span class="pill verde">En el escenario · '+fmtDist(g.dist)+'</span>':'<span class="pill rojo">A '+fmtDist(g.dist)+' del escenario</span>';
+}
+function geoLink(g){return g&&!g.sim?` <a class="small" href="https://www.google.com/maps?q=${g.lat},${g.lng}" target="_blank" rel="noopener noreferrer">Ver en el mapa</a>`:''}
+function geoLinea(g){return g?`<code class="small">${g.lat.toFixed(5)}, ${g.lng.toFixed(5)}</code>${g.prec!=null?` <span class="tiny muted">±${Math.round(g.prec)} m</span>`:''} ${geoPill(g)}${geoLink(g)}${g.ts?` <span class="tiny muted">${new Date(g.ts).toLocaleString('es-CO',{dateStyle:'medium',timeStyle:'short'})}</span>`:''}`:'<span class="muted small">Sin ubicación registrada</span>'}
+function geoHtml(g){return g?geoLinea(g)+' <button type="button" class="btn sm" id="ad-geo-btn" data-do="geoActa">↻ Actualizar</button>':'<button type="button" class="btn sm" id="ad-geo-btn" data-do="geoActa">📍 Tomar ubicación</button>'}
+function geoAsisHtml(){const g=geoVigenteAsis();return (g?geoLinea(g)+' <button type="button" class="btn sm" data-do="geoAsis">↻ Actualizar</button>':'<button type="button" class="btn sm" data-do="geoAsis">📍 Tomar ubicación</button>')}
+function geoVigenteAsis(){return S.asGeo&&S.asGeo.key===S.as.g+'|'+S.as.f?S.asGeo:null}
 function listaAsistActa(){
   const as=S.ad.asistentes;
   if(!as.length)return '<p class="muted small">Todavía no hay asistentes en el acta.</p>';
   return `<div class="tablebox"><table><thead><tr><th>#</th><th>Documento</th><th>Nombre</th><th>Entidad</th><th>Contacto</th><th>Firma</th><th></th></tr></thead><tbody>${as.map((x,i)=>`<tr><td>${i+1}</td><td>${esc(x.tipoDoc)} ${esc(x.doc)}</td><td>${esc(x.nombre)}${x.identitario?' <span class="tiny muted">('+esc(x.identitario)+')</span>':''}</td><td>${esc(x.entidad)}</td><td>${esc(x.contacto)}</td><td>${x.firma?`<img src="${urlSegura(x.firma)}" alt="Firma" style="height:28px;background:#fff;border-radius:4px">`:''}</td><td><button type="button" class="btn link" style="color:var(--bad)" id="qa-${i}" data-do="quitarAsistente" data-i="${i}">Quitar</button></td></tr>`).join('')}</tbody></table></div>`;
+}
+/* Imprime esperando a que todas las imágenes (firmas, fotos) estén cargadas, o salen en blanco en el PDF */
+async function imprimirHtml(html){
+  const pr=$('print');pr.innerHTML=html;
+  const imgs=[...pr.querySelectorAll('img')];
+  await Promise.all(imgs.map(im=>{
+    const listo=im.decode?im.decode().catch(()=>{}):new Promise(r=>{if(im.complete)r();else{im.onload=im.onerror=r}});
+    return Promise.race([listo,new Promise(r=>setTimeout(r,8000))]);
+  }));
+  await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+  try{window.print()}catch(_){toast('Usa Ctrl+P para imprimir')}
 }
 function actaDoc(a){
   const mod=m=>(a.modalidad===m?'<b>X</b>':'&nbsp;&nbsp;')+' '+m;
@@ -869,7 +909,7 @@ function actaDoc(a){
   </table>
   <table style="margin-top:-1px"><thead><tr><th>Tipo de documento</th><th>Número de documento de identificación</th><th>Nombres y apellidos (jurídico o legal)</th><th>Nombre identitario</th><th>Entidad</th><th>Dependencia</th><th>Cargo</th><th>Tipo de vinculación</th><th>Correo electrónico / teléfono de contacto</th><th>Firma</th></tr></thead><tbody>${filas}${vacias}</tbody></table>
   <div class="consent">${CONSENT}</div>
-  ${a.geo?`<p style="margin-top:6px;font-size:9px;color:#444">Ubicación registrada: ${a.geo.lat.toFixed(5)}, ${a.geo.lng.toFixed(5)} · Registrada por ${esc(prof(a.profId).nombre)} el ${fmt(a.creado)}</p>`:''}
+  ${a.geo?`<p style="margin-top:6px;font-size:9px;color:#444">Ubicación registrada: ${a.geo.lat.toFixed(5)}, ${a.geo.lng.toFixed(5)}${a.geo.prec!=null?' (±'+Math.round(a.geo.prec)+' m)':''}${a.geo.dist!=null?' · a '+fmtDist(a.geo.dist)+' del escenario':''} · Registrada por ${esc(prof(a.profId).nombre)} el ${fmt(a.creado)}</p>`:''}
   ${a.fotos.length?`<div class="fotos">${a.fotos.map(u=>`<img src="${urlSegura(u)}" alt="Foto de la reunión">`).join('')}</div>`:a.nFotos?`<p style="font-size:9px;color:#444;margin-top:4px">${a.nFotos} fotos adjuntas (en la demo no se muestran las de ejemplo)</p>`:''}
   </div>`;
 }
@@ -1021,16 +1061,65 @@ function chartMensual(meses,nuevos,acum,sel){
   pts.forEach((p,i)=>{s+=`<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="var(--surface)" stroke="var(--fg)" stroke-width="2"/><text x="${p[0]}" y="${p[1]-9}" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--fg)">${nf(acum[i])}</text>`});
   return s+'</svg>';
 }
+/* Mapa con calles (Leaflet + OpenStreetMap). Si no carga, se usa el mapa esquemático. */
+let _leaf=null;
+function cargarLeaflet(){
+  if(window.L&&window.L.map)return Promise.resolve(window.L);
+  if(_leaf)return _leaf;
+  _leaf=new Promise((ok,ko)=>{
+    const css=document.createElement('link');css.rel='stylesheet';css.href='https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css';css.integrity='sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=';css.crossOrigin='anonymous';document.head.appendChild(css);
+    const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js';sc.integrity='sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=';sc.crossOrigin='anonymous';
+    sc.onload=()=>window.L&&window.L.map?ok(window.L):ko(new Error('Leaflet no disponible'));
+    sc.onerror=()=>{_leaf=null;ko(new Error('No se pudo cargar el mapa'))};
+    document.head.appendChild(sc);
+  });
+  return _leaf;
+}
 function mapa(porE){
-  const W=420,H=300,la0=4.546,la1=4.594,lo0=-74.106,lo1=-74.072;
-  const x=l=>24+(l-lo0)/(lo1-lo0)*(W-48),y=l=>H-24-(l-la0)/(la1-la0)*(H-48);
-  let s=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Mapa esquemático de escenarios"><rect x="1" y="1" width="${W-2}" height="${H-2}" rx="10" fill="var(--surface-2)" stroke="var(--line)"/>`;
-  for(let i=1;i<6;i++)s+=`<line x1="${i*W/6}" y1="8" x2="${i*W/6}" y2="${H-8}" stroke="var(--line)" stroke-dasharray="2 5"/><line x1="8" y1="${i*H/6}" x2="${W-8}" y2="${i*H/6}" stroke="var(--line)" stroke-dasharray="2 5"/>`;
+  S._mapaE=porE;
+  return `<div class="row small"><button type="button" class="btn sm" data-do="mapaZoom">${S.mapaZoom?'Ver toda la localidad':'Acercar a la zona urbana'}</button><span class="pill dot verde">En el escenario</span><span class="pill dot rojo">Lejos o fuera de la localidad</span></div><div id="mapa-loc" class="mapa-loc" role="region" aria-label="Mapa de la localidad de San Cristóbal"><p class="muted small" style="padding:14px">Cargando mapa…</p></div><p class="tiny muted">Mapa © colaboradores de OpenStreetMap. Contorno de la localidad de San Cristóbal. Círculos azules: escenarios con su número de inscritos. Puntos: registros de asistencia y actas de los últimos 60 días.</p>`;
+}
+async function initMapa(){
+  const el=$('mapa-loc');if(!el)return;const porE=S._mapaE||{};
+  try{
+    const L=await cargarLeaflet();
+    if($('mapa-loc')!==el)return;
+    el.innerHTML='';
+    const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+    const ac=css('--accent')||'#c8102e',ok=css('--ok')||'#1d7440',bad=css('--bad')||'#b0281f';
+    const map=L.map(el,{scrollWheelZoom:false,zoomControl:true,attributionControl:true});
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>'}).addTo(map);
+    const poly=L.polygon(LOC_SC,{color:ac,weight:2.5,fillColor:ac,fillOpacity:.07,interactive:false}).addTo(map);
+    const mx=Math.max(1,...Object.values(porE));
+    ESCENARIOS.forEach(e=>{const n=porE[e.id]||0;
+      L.circleMarker([e.lat,e.lng],{radius:n?7+Math.sqrt(n/mx)*13:5,color:ac,weight:2,fillColor:ac,fillOpacity:n?.3:.15}).addTo(map).bindTooltip(e.n+' · '+n+' inscritos',{permanent:!!S.mapaZoom,direction:'top',offset:[0,-6],opacity:.92})});
+    const lim=new Date(Date.now()-60*864e5).toISOString().slice(0,10);
+    const pts=[];S.data.sesiones.forEach(r=>{if(r.geo&&!r.geo.sim&&r.fecha>=lim)pts.push([r.geo,'Asistencia '+fmtC(r.fecha)])});S.data.actas.forEach(r=>{if(r.geo&&!r.geo.sim&&r.fecha>=lim)pts.push([r.geo,'Acta '+fmt(r.fecha)])});
+    pts.slice(-400).forEach(([g,t])=>{const bien=geoOk(g)&&(g.dist==null||g.dist<=300);L.circleMarker([g.lat,g.lng],{radius:5,color:'#fff',weight:1.5,fillColor:bien?ok:bad,fillOpacity:.95}).addTo(map).bindTooltip(t+(bien?' · en el escenario':' · lejos del escenario o fuera de la localidad'))});
+    if(S.mapaZoom)map.fitBounds([[4.545,-74.107],[4.592,-74.072]]);else map.fitBounds(poly.getBounds());
+    el.addEventListener('click',()=>map.scrollWheelZoom.enable(),{once:true});
+    setTimeout(()=>map.invalidateSize(),200);
+  }catch(e){console.error(e);if($('mapa-loc')===el){const a=el.previousElementSibling,b=el.nextElementSibling;if(a)a.remove();if(b)b.remove();el.outerHTML=mapaSvg(porE)}}
+}
+function mapaSvg(porE){
+  const zoom=!!S.mapaZoom;
+  const B=zoom?{la0:4.545,la1:4.592,lo0:-74.107,lo1:-74.072}:{la0:LOC_BB.la0-.002,la1:LOC_BB.la1+.002,lo0:LOC_BB.lo0-.002,lo1:LOC_BB.lo1+.002};
+  const cs=Math.cos(4.56*Math.PI/180),W=440,pad=14,iw=W-2*pad,ih=iw*((B.la1-B.la0)/((B.lo1-B.lo0)*cs)),H=Math.round(ih+2*pad);
+  const x=l=>pad+(l-B.lo0)/(B.lo1-B.lo0)*iw,y=l=>pad+(B.la1-l)/(B.la1-B.la0)*ih;
+  const camino=LOC_SC.map((q,i)=>(i?'L':'M')+x(q[1]).toFixed(1)+' '+y(q[0]).toFixed(1)).join('')+'Z';
+  let s=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Mapa de la localidad de San Cristóbal con escenarios y registros"><defs><clipPath id="mapclip"><rect x="1" y="1" width="${W-2}" height="${H-2}" rx="10"/></clipPath></defs><g clip-path="url(#mapclip)"><rect x="0" y="0" width="${W}" height="${H}" fill="var(--surface-2)"/>`;
+  s+=`<path d="${camino}" fill="var(--accent)" fill-opacity=".09" stroke="var(--accent)" stroke-width="1.6" stroke-linejoin="round"/>`;
   const mx=Math.max(1,...Object.values(porE));
-  ESCENARIOS.forEach(e=>{const n=porE[e.id]||0;const r=n?7+Math.sqrt(n/mx)*20:4;
-    s+=`<circle cx="${x(e.lng)}" cy="${y(e.lat)}" r="${r}" fill="var(--accent)" fill-opacity="${n?.55:.15}" stroke="var(--accent)"><title>${esc(e.n)}: ${n} inscritos</title></circle>`;
-    s+=`<text x="${x(e.lng)}" y="${y(e.lat)+4}" text-anchor="middle" font-size="11" font-weight="700" fill="var(--fg)">${n||''}</text><text x="${x(e.lng)}" y="${y(e.lat)+r+13}" text-anchor="middle" font-size="10.5" fill="var(--muted)">${esc(e.b)}</text>`});
-  return s+`<text x="${W-14}" y="20" text-anchor="end" font-size="11" fill="var(--muted)">N ↑</text></svg><p class="tiny muted">Mapa esquemático. En la versión real se ve sobre el mapa de la ciudad.</p>`;
+  ESCENARIOS.forEach(e=>{const n=porE[e.id]||0;const r=n?6+Math.sqrt(n/mx)*(zoom?18:10):4;
+    s+=`<circle cx="${x(e.lng)}" cy="${y(e.lat)}" r="${r}" fill="var(--accent)" fill-opacity="${n?.32:.15}" stroke="var(--accent)"><title>${esc(e.n)}: ${n} inscritos</title></circle>`;
+    });
+  /* registros con ubicación (sesiones y actas de los últimos 60 días) */
+  const lim=new Date(Date.now()-60*864e5).toISOString().slice(0,10);
+  const pts=[];S.data.sesiones.forEach(r=>{if(r.geo&&!r.geo.sim&&r.fecha>=lim)pts.push([r.geo,'Asistencia '+fmtC(r.fecha)])});S.data.actas.forEach(r=>{if(r.geo&&!r.geo.sim&&r.fecha>=lim)pts.push([r.geo,'Acta '+fmt(r.fecha)])});
+  pts.slice(-400).forEach(([g,t])=>{const ok=geoOk(g)&&(g.dist==null||g.dist<=300);s+=`<circle cx="${x(g.lng).toFixed(1)}" cy="${y(g.lat).toFixed(1)}" r="3.6" fill="${ok?'var(--ok,#1a7f37)':'var(--bad,#c62828)'}" stroke="#fff" stroke-width=".8"><title>${esc(t)} · ${ok?'en el escenario':'lejos del escenario o fuera de la localidad'}</title></circle>`});
+  if(zoom)ESCENARIOS.forEach(e=>{const n=porE[e.id]||0;const r=n?6+Math.sqrt(n/mx)*18:4;const t=`<text x="${x(e.lng)}" y="${y(e.lat)-r-4}" text-anchor="middle" font-size="10.5" font-weight="700"`,c=esc(e.b)+(n?' · '+n:'');s+=t+` fill="none" stroke="var(--surface-2)" stroke-width="3.5" stroke-linejoin="round">${c}</text>`+t+` fill="var(--fg)">${c}</text>`});
+  s+=`</g><text x="${W-14}" y="22" text-anchor="end" font-size="11" fill="var(--muted)">N ↑</text></svg>`;
+  return `<div class="row small"><button type="button" class="btn sm" data-do="mapaZoom">${zoom?'Ver toda la localidad':'Acercar a la zona urbana'}</button><span class="pill dot verde">En el escenario</span><span class="pill dot rojo">Lejos o fuera de la localidad</span></div>`+s+`<p class="tiny muted">Localidad de San Cristóbal (límite de OpenStreetMap). Los círculos azules son los escenarios y los puntos son registros de asistencia y actas de los últimos 60 días.</p>`;
 }
 
 /* ---- Sesiones y acompañamiento ---- */
@@ -1045,8 +1134,8 @@ function vSesiones(){
     ${selF('fs-sem','Registro',f.sem,[['','Todos'],['verde','A tiempo'],['amarillo','1 día después'],['rojo','Más de 1 día']])}
     ${selF('fs-acomp','Acompañamiento',f.acomp,[['','Todos'],['pendiente','Pendiente'],['aprobada','Aprobado'],['observado','Con observación']])}
   </div></section>
-  <div class="tablebox"><table><thead><tr><th>Fecha</th><th>Profesor</th><th>Grupo</th><th>Escenario</th><th class="num">Asistieron</th><th>Registro</th><th class="num">Fotos</th><th>Acompañamiento</th></tr></thead><tbody>
-  ${ss.map(s=>{const g=IX.g[s.grupoId];return `<tr class="click" tabindex="0" data-do="verSesion" data-id="${s.id}"><td>${fmtC(s.fecha)}</td><td>${esc(prof(g.profId).nombre)}</td><td>${esc(gNombre(g))}</td><td>${esc(ESC[g.escenarioId].b)}</td><td class="num">${s.a} de ${s.n}</td><td>${semPill(sem(s.fecha,s.reg))}</td><td class="num">${(s.img&&s.img.length)||s.fotos||0}</td><td>${acompPill(s)}</td></tr>`}).join('')||'<tr><td colspan="8" class="empty">Ninguna sesión cumple los filtros.</td></tr>'}
+  <div class="tablebox"><table><thead><tr><th>Fecha</th><th>Profesor</th><th>Grupo</th><th>Escenario</th><th class="num">Asistieron</th><th>Registro</th><th>Ubicación</th><th class="num">Fotos</th><th>Acompañamiento</th></tr></thead><tbody>
+  ${ss.map(s=>{const g=IX.g[s.grupoId];return `<tr class="click" tabindex="0" data-do="verSesion" data-id="${s.id}"><td>${fmtC(s.fecha)}</td><td>${esc(prof(g.profId).nombre)}</td><td>${esc(gNombre(g))}</td><td>${esc(ESC[g.escenarioId].b)}</td><td class="num">${s.a} de ${s.n}</td><td>${semPill(sem(s.fecha,s.reg))}</td><td>${geoPill(s.geo)}</td><td class="num">${(s.img&&s.img.length)||s.fotos||0}</td><td>${acompPill(s)}</td></tr>`}).join('')||'<tr><td colspan="9" class="empty">Ninguna sesión cumple los filtros.</td></tr>'}
   </tbody></table></div>
   <div class="row between"><span class="small muted">Mostrando ${ss.length} de ${nf(tot)} sesiones</span>${tot>ss.length?'<button type="button" class="btn" id="mas-ses" data-do="masSesiones">Mostrar más</button>':''}</div>`;
 }
@@ -1055,7 +1144,8 @@ function vSesionDet(s){
   const ac=s.acomp||{estado:'pendiente'};
   return `<div class="row"><button type="button" class="btn link" id="volver-ses" data-do="volverSesiones">← Sesiones</button></div>
   <section class="panel"><div class="row between"><div><p class="muted small">${esc(prof(g.profId).nombre)} · ${esc(ESC[g.escenarioId].n)}</p><h2>${esc(gNombre(g))} · ${fmtC(s.fecha)}</h2><p class="small">${esc(s.tipo)} · ${esc(horario(g))} · tema: ${esc(s.tema)}</p></div><div class="row">${semPill(sem(s.fecha,s.reg))}<span class="pill azul">${s.a} de ${s.n} asistieron</span></div></div>
-  ${s.novedad?`<div class="note warn"><b>Novedad:</b> ${esc(s.novedad)}</div>`:''}</section>
+  ${s.novedad?`<div class="note warn"><b>Novedad:</b> ${esc(s.novedad)}</div>`:''}
+  <p class="small" style="margin-top:8px"><b>Ubicación al registrar:</b> ${geoLinea(s.geo)}</p></section>
   <div class="split">
     <section class="panel"><header><h3>Asistencia</h3><span class="tiny muted">Registrada el ${fmt(s.reg)}</span></header>
       <div class="tablebox"><table><thead><tr><th>Nombre</th><th>Documento</th><th class="num">Edad</th><th>Asistió</th></tr></thead><tbody>
@@ -1479,11 +1569,17 @@ async function cargarFirmaArchivo(f){
 /* Imágenes reducidas para que quepan en el navegador */
 function leerImagenes(files,cb){[...files].slice(0,6).forEach(f=>{if(!f.type.startsWith('image/'))return;const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{const sc=Math.min(1,480/Math.max(im.width,im.height));const c=document.createElement('canvas');c.width=im.width*sc;c.height=im.height*sc;c.getContext('2d').drawImage(im,0,0,c.width,c.height);cb(c.toDataURL('image/jpeg',.7))};im.onerror=()=>{};im.src=r.result};r.readAsDataURL(f)})}
 
-function tomarGeo(cb,ref){
-  const sim=()=>{const e=ref||ESCENARIOS[0];cb({lat:e.lat+(Math.random()-.5)*.002,lng:e.lng+(Math.random()-.5)*.002,sim:true})};
-  if(!navigator.geolocation)return sim();let done=false;const t=setTimeout(()=>{if(!done){done=true;sim()}},4000);
-  try{navigator.geolocation.getCurrentPosition(p=>{if(done)return;done=true;clearTimeout(t);cb({lat:p.coords.latitude,lng:p.coords.longitude,sim:false})},()=>{if(done)return;done=true;clearTimeout(t);sim()},{timeout:3500})}catch(e){if(!done){done=true;clearTimeout(t);sim()}}
+function tomarGeo(cb,ref,fail){
+  const f=fail||(()=>{});
+  if(!navigator.geolocation){f('Este navegador no permite obtener la ubicación.');return}
+  navigator.geolocation.getCurrentPosition(p=>{
+    const g={lat:+p.coords.latitude.toFixed(6),lng:+p.coords.longitude.toFixed(6),prec:Math.round(p.coords.accuracy),ts:new Date().toISOString()};
+    g.fuera=enLocalidad(g)?0:distBordeLoc(g);
+    if(ref)g.dist=distM(g,ref);
+    cb(g);
+  },e=>f(e.code===1?'No diste permiso de ubicación. Actívalo en el navegador (candado junto a la dirección → Ubicación → Permitir) y vuelve a intentar.':e.code===3?'La ubicación tardó demasiado. Sal a un lugar abierto, activa el GPS e intenta de nuevo.':'No se pudo obtener la ubicación. Revisa que el GPS esté activo.'),{enableHighAccuracy:true,timeout:15000,maximumAge:0});
 }
+function refActa(a){const n=(a.lugar||'').trim().toLowerCase();return ESCENARIOS.find(e=>e.n.toLowerCase()===n)||null}
 
 /* ================= Eventos ================= */
 function go(tab){pilaScroll.length=0;S.tab=tab;S.cambClave=false;S.docVer=null;S.gSel=null;S.actaVer=null;S.sesSel=null;S.confirmInh=false;render();window.scrollTo(0,0)}
@@ -1505,9 +1601,13 @@ document.addEventListener('click',e=>{
       if(!empezo(g,f)){setErr('err-as','La clase todavía no ha empezado: la asistencia se habilita a las '+g.hi+'.');return}
       const aus=[...document.querySelectorAll('[data-asist]')].filter(c=>!c.checked).map(c=>c.dataset.asist);
       if(aus.length===m.length){setErr('err-as','Nadie quedó marcado como asistente. Si la clase no se dictó, regístralo como novedad y marca al menos una persona, o revisa la lista.');return}
+      let geo=geoVigenteAsis();
+      if(!geo){setErr('err-as','Tomando tu ubicación…');tomarGeo(x=>{S.asGeo=Object.assign(x,{key:S.as.g+'|'+S.as.f});if($('as-geo'))$('as-geo').innerHTML=geoAsisHtml();setErr('err-as','');const b=$('as-guardar');if(b)b.click()},ESC[g.escenarioId],m=>setErr('err-as','No se puede guardar la asistencia sin la ubicación. '+m));return}
+      if(!geoOk(geo)&&$('as-tipo').value!=='Virtual'){setErr('err-as',MSG_FUERA(geo)+' Si la sesión fue virtual, cambia el tipo de sesión.');return}
       const nov=$('as-nov').checked?($('as-novtxt').value.trim()||'Novedad sin descripción'):'';
       const s={id:uid('s'),grupoId:g.id,fecha:f,tipo:$('as-tipo').value,tema:$('as-tema').value.trim()||'Sin tema registrado',aus,n:m.length,a:m.length-aus.length,reg:HOY,novedad:nov,fotos:S.asFotos.length,img:S.asFotos.slice(),acomp:{estado:'pendiente'}};
-      D.sesiones.push(s);save();const x=sem(f,HOY);S.asFotos=[];S.as={g:'',f:''};go('inicio');toast('Asistencia guardada: '+s.a+' de '+s.n+' · '+x.t);break;}
+      {const {key,...gg}=geo;gg.dist=distM(gg,ESC[g.escenarioId]);s.geo=gg}
+      D.sesiones.push(s);save();const x=sem(f,HOY);S.asFotos=[];S.asGeo=null;S.as={g:'',f:''};go('inicio');toast('Asistencia guardada: '+s.a+' de '+s.n+' · '+x.t);break;}
     case 'toggleCrear':S.crearGrupo=!S.crearGrupo;render();break;
     case 'abrirGrupo':S.gSel=el.dataset.id;S.confirmInh=false;render();window.scrollTo(0,0);break;
     case 'volverGrupos':S.gSel=null;S.confirmInh=false;render();volverScroll();break;
@@ -1521,19 +1621,24 @@ document.addEventListener('click',e=>{
     case 'borrarFirma':borrarFirma();break;
     case 'agregarAsistente':{if(agregarAsis())toast('Asistente agregado'),$('aa-doc').focus();break;}
     case 'quitarAsistente':S.ad.asistentes.splice(+el.dataset.i,1);$('ad-lista').innerHTML=listaAsistActa();break;
-    case 'geoActa':{const g=misGrupos()[0];$('ad-geo').innerHTML='<span class="muted">Buscando ubicación…</span>';tomarGeo(x=>{if(!S.ad)return;S.ad.geo=x;$('ad-geo').innerHTML=geoHtml(x)},g?ESC[g.escenarioId]:null);break;}
+    case 'geoActa':{$('ad-geo').innerHTML='<span class="muted">Buscando ubicación…</span>';tomarGeo(x=>{if(!S.ad)return;S.ad.geo=x;$('ad-geo').innerHTML=geoHtml(x);if(!geoOk(x))setErr('err-acta',MSG_FUERA(x))},refActa(S.ad),m=>{if(!$('ad-geo'))return;$('ad-geo').innerHTML=geoHtml(S.ad&&S.ad.geo);setErr('err-acta',m)});break;}
+    case 'mapaZoom':S.mapaZoom=!S.mapaZoom;render();break;
+    case 'geoAsis':{$('as-geo').innerHTML='<span class="muted">Buscando ubicación…</span>';const g0=IX.g[S.as.g];tomarGeo(x=>{S.asGeo=Object.assign(x,{key:S.as.g+'|'+S.as.f});if($('as-geo'))$('as-geo').innerHTML=geoAsisHtml();if(!geoOk(x))setErr('err-as',MSG_FUERA(x))},g0?ESC[g0.escenarioId]:null,m=>{if($('as-geo'))$('as-geo').innerHTML=geoAsisHtml();setErr('err-as',m)});break;}
     case 'guardarActa':{
       const a=S.ad;
       if(!a.objeto.trim()||!a.fecha||!a.lugar.trim()){setErr('err-acta','Completa el objeto de la reunión, la fecha y el lugar.');$('ad-objeto').scrollIntoView({block:'center'});return}
       if(asisEnCurso()&&!agregarAsis()){setErr('err-acta','Hay un asistente sin terminar de registrar: '+$('err-aa').textContent);$('aa-doc').scrollIntoView({block:'center'});return}
       if(!a.asistentes.length){setErr('err-acta','Agrega al menos un asistente: llena sus datos, su firma y el consentimiento.');$('aa-doc').scrollIntoView({block:'center'});return}
+      if(!a.geo||a.geo.sim){setErr('err-acta','Tomando tu ubicación…');tomarGeo(x=>{if(!S.ad)return;S.ad.geo=x;if($('ad-geo'))$('ad-geo').innerHTML=geoHtml(x);setErr('err-acta','');const b=$('acta-guardar');if(b)b.click()},refActa(a),m=>setErr('err-acta','No se puede guardar el acta sin la ubicación. '+m));return}
+      {const r=refActa(a);if(r)a.geo.dist=distM(a.geo,r);else delete a.geo.dist}
+      if(!geoOk(a.geo)&&(a.modalidad==='Presencial'||a.modalidad==='Mixta')){setErr('err-acta',MSG_FUERA(a.geo)+' Si la reunión fue virtual o telefónica, cambia la modalidad.');return}
       const copia=JSON.parse(JSON.stringify(a));delete copia.obsPrev;
       let acta;
       if(a.editId){acta=D.actas.find(x=>x.id===a.editId);delete copia.editId;Object.assign(acta,copia,{creado:HOY,estado:'por_validar',obs:'',fechaVal:'',nFotos:a.fotos.length||acta.nFotos||0})}
       else{delete copia.editId;acta=Object.assign({id:uid('a'),profId:S.profId,creado:HOY,nFotos:a.fotos.length,estado:'por_validar',obs:'',fechaVal:''},copia);D.actas.push(acta)}
       save();S.ad=null;S.actaVer=acta.id;render();window.scrollTo(0,0);toast(a.editId?'Acta corregida y enviada a revisión':'Acta guardada y enviada a revisión');break;}
     case 'subirActa':{const t=D.tareas.find(x=>x.id===el.dataset.t);S.ad=nuevaActa(t);render();window.scrollTo(0,0);break;}
-    case 'corregirActa':{const a=D.actas.find(x=>x.id===el.dataset.id);S.ad=Object.assign(JSON.parse(JSON.stringify(a)),{editId:a.id,obsPrev:a.obs});render();window.scrollTo(0,0);break;}
+    case 'corregirActa':{const a=D.actas.find(x=>x.id===el.dataset.id);S.ad=Object.assign(JSON.parse(JSON.stringify(a)),{editId:a.id,obsPrev:a.obs,geo:null});render();window.scrollTo(0,0);break;}
     case 'copiarCred':{if(S.ultimoCreado){const txt=mensajeCredenciales(S.ultimoCreado);try{navigator.clipboard.writeText(txt).then(()=>toast('Mensaje copiado al portapapeles'),()=>toast('No se pudo copiar'))}catch(_){toast('No se pudo copiar')}}break;}
     case 'cerrarCred':{S.ultimoCreado=null;render();break;}
     case 'delUsuario':{if(S.role!=='supervisor'){toast('Acción solo permitida al supervisor');break}
@@ -1560,7 +1665,7 @@ document.addEventListener('click',e=>{
     case 'cerrarDoc':S.docVer=null;render();break;
     case 'verActaIr':S.tab='actas';S.ad=null;S.actaVer=el.dataset.id;render();window.scrollTo(0,0);break;
     case 'subirActaIr':{const t=D.tareas.find(x=>x.id===el.dataset.t);S.tab='actas';S.actaVer=null;S.ad=nuevaActa(t);render();window.scrollTo(0,0);break;}
-    case 'corregirActaIr':{const a=D.actas.find(x=>x.id===el.dataset.id);S.tab='actas';S.actaVer=null;S.ad=Object.assign(JSON.parse(JSON.stringify(a)),{editId:a.id,obsPrev:a.obs});render();window.scrollTo(0,0);break;}
+    case 'corregirActaIr':{const a=D.actas.find(x=>x.id===el.dataset.id);S.tab='actas';S.actaVer=null;S.ad=Object.assign(JSON.parse(JSON.stringify(a)),{editId:a.id,obsPrev:a.obs,geo:null});render();window.scrollTo(0,0);break;}
     case 'evProf':S.ev.prof=el.dataset.id;S.docVer=null;render();window.scrollTo(0,0);break;
     case 'evVolver':S.ev.prof=null;S.docVer=null;render();volverScroll();break;
     case 'volverEval':S.actaVer=null;render();volverScroll();break;
@@ -1572,7 +1677,7 @@ document.addEventListener('click',e=>{
       const I=indic(pid,mes);let e=evDe(pid,mes);if(!e){e={id:uid('ev'),profId:pid,mes};D.evaluaciones.push(e)}
       Object.assign(e,{concepto:c||'',nota,obs,compromisos:comp,cumplimiento:I.total,estado:cerrar?'cerrada':'borrador',fecha:HOY});save();render();window.scrollTo(0,0);toast(cerrar?'Evaluación cerrada':'Borrador guardado');break;}
     case 'evReabrir':{if(S.role!=='supervisor'){toast('Acción solo permitida al supervisor');break}const e=evDe(S.ev.prof,S.ev.mes);if(e){e.estado='borrador';save();render();toast('Evaluación reabierta')}break;}
-    case 'evPrint':{const h=$('ev-hoja').cloneNode(true);h.querySelectorAll('.noprint,#visor').forEach(x=>x.remove());$('print').innerHTML='<div class="ev-print">'+h.innerHTML+'</div>';try{window.print()}catch(_){toast('Usa Ctrl+P para imprimir')}break;}
+    case 'evPrint':{const h=$('ev-hoja').cloneNode(true);h.querySelectorAll('.noprint,#visor').forEach(x=>x.remove());imprimirHtml('<div class="ev-print">'+h.innerHTML+'</div>');break;}
     case 'evCsv':{const pid=S.ev.prof,mes=S.ev.mes,p=prof(pid),I=indic(pid,mes),e=evDe(pid,mes);
       const rows=[['Evaluación mensual',p.nombre,mesLabel(mes)],[],['Indicador','Valor'],['Plan mensual',I.plan+'%'],['Actas del plan',I.R.rSub+' de '+I.R.rEsp+' ('+I.actas+'%)'],['Registro de asistencia',I.reg.length+' de '+I.ses.length+' ('+I.asis+'%)'],['Documentos',I.docs.length+' de 3 ('+I.doc+'%)'],['Cumplimiento',I.total+'%'],['Concepto',(CONCEPTOS.find(c=>c[0]===(e&&e.concepto))||['',''])[1]],['Calificación',NOTAS[e&&e.nota]||''],['Observaciones',e?e.obs:''],['Compromisos',e?e.compromisos:''],[],['Fecha','Actividad','Subida','Estado del acta']];
       I.R.it.filter(x=>x.kind==='reunion').forEach(x=>rows.push([x.fecha,x.titulo,x.ref?x.ref.creado:'No la subió',x.ref?ESTADO_ACTA[x.ref.estado||'por_validar'][1]:'']));
@@ -1584,10 +1689,10 @@ document.addEventListener('click',e=>{
       const quien=pid?prof(pid).nombre.replace(/\s+/g,'_'):'todos_los_profesores';
       if(d==='actasCsv'){const rows=[['Profesor','Fecha','Objeto de la reunión','Lugar','Modalidad','Hora inicio','Hora fin','Asistentes','Fotos','Subida','Estado','Observación del supervisor']];as.forEach(a=>rows.push([prof(a.profId).nombre,a.fecha,a.objeto,a.lugar,a.modalidad,a.hi,a.hf,a.asistentes.length,a.fotos.length||a.nFotos||0,a.creado,ESTADO_ACTA[a.estado||'por_validar'][1],a.obs||'']));csv('actas_'+mes+'_'+quien+'.csv',rows);break}
       const portada=pid?'':portadaActas(as,mes);
-      $('print').innerHTML=portada+as.map((a,i)=>actaDoc(a).replace('class="acta-doc','class="acta-doc'+((i||portada)?' salto':''))).join('');toast('En la ventana de impresión elige "Guardar como PDF"');try{window.print()}catch(_){toast('Usa Ctrl+P para imprimir')}break;}
+      toast('Preparando el PDF… en la ventana de impresión elige "Guardar como PDF"');imprimirHtml(portada+as.map((a,i)=>actaDoc(a).replace('class="acta-doc','class="acta-doc'+((i||portada)?' salto':''))).join(''));break;}
     case 'verActa':S.actaVer=el.dataset.id;render();window.scrollTo(0,0);break;
     case 'volverActas':S.actaVer=null;render();volverScroll();break;
-    case 'imprimir':{const a=D.actas.find(x=>x.id===el.dataset.id);$('print').innerHTML=actaDoc(a);try{window.print()}catch(_){toast('Usa Ctrl+P para imprimir')}break;}
+    case 'imprimir':{const a=D.actas.find(x=>x.id===el.dataset.id);imprimirHtml(actaDoc(a));break;}
     case 'limpiarFiltros':S.f={prof:'',centro:'',mod:'',barrio:'',mes:''};render();break;
     case 'verSesion':S.sesSel=el.dataset.id;render();window.scrollTo(0,0);break;
     case 'volverSesiones':S.sesSel=null;if(S.volverA==='actas'){S.volverA=null;S.tab='actas'}render();volverScroll();break;
@@ -1607,7 +1712,7 @@ document.addEventListener('click',e=>{
       const filas=[...tb.rows].map(r=>[...r.cells].filter(c=>!c.classList.contains('noexp')).map(c=>c.innerText.replace(/\s+/g,' ').trim()));
       if(d==='tblCsv'){csv(el.dataset.n,filas);break}
       if(d==='tblCopiar'){const txt=filas.map(r=>r.join('\t')).join('\n');try{navigator.clipboard.writeText(txt).then(()=>toast('Tabla copiada: pégala en Excel'),()=>toast('No se pudo copiar en este navegador'))}catch(_){toast('No se pudo copiar en este navegador')}break}
-      const cl=tb.cloneNode(true);cl.querySelectorAll('.noexp').forEach(c=>c.remove());$('print').innerHTML=`<div class="rep-print"><h3>${esc(el.dataset.n)}</h3>${cl.outerHTML}</div>`;try{window.print()}catch(_){toast('Usa Ctrl+P para imprimir')}break;}
+      const cl=tb.cloneNode(true);cl.querySelectorAll('.noexp').forEach(c=>c.remove());imprimirHtml(`<div class="rep-print"><h3>${esc(el.dataset.n)}</h3>${cl.outerHTML}</div>`);break;}
     case 'repGrupo':S.rep.grupo=el.dataset.id;render();break;
     case 'csvDia':{const dia=S.rep.dia;const dd=parse(dia).getDay();const rows=[['Fecha','Profesor','Grupo','Centro de interés','Modalidad','Escenario','Barrio','Horario','Inscritos','Asistieron','% asistencia','Registro','Fecha de registro','Novedad']];
       S.data.grupos.forEach(g=>{const s=IX.sKey[g.id+'|'+dia];if(!s&&!(g.activo&&g.dias.includes(dd)))return;const e=ESC[g.escenarioId];rows.push([dia,prof(g.profId).nombre,'Grupo '+g.numero,g.centro,CENTROS[g.centro],e.n,e.b,g.hi+'-'+g.hf,s?s.n:miembros(g,dia).length,s?s.a:'',s?pct(s.a,s.n):'',s?sem(s.fecha,s.reg).t:'Sin registrar',s?s.reg:'',s?s.novedad:''])});
