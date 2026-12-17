@@ -1,10 +1,13 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
 <title>Registro de Actas y Actividades</title>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Figtree:wght@400;500;600;700&display=swap">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
-/* Layout: barra superior con cambio de rol; columna central de 1000px; tarjetas solo para actividades y paneles de formulario */
 :root{
   --bg:#f2f5f4; --surface:#ffffff; --surface-2:#f7faf9; --fg:#16231f; --muted:#56665f; --line:#d6e0dc;
   --accent:#1c6a56; --accent-ink:#ffffff; --accent-soft:#dbeee7;
@@ -24,7 +27,7 @@
   --ok:#72d496; --ok-soft:#163622; --warn:#f0b54a; --warn-soft:#3a2b0f; --bad:#ff8a80; --bad-soft:#3d1a17; --info:#8ab8ea; --info-soft:#18293b;
   color-scheme:dark}
 *{box-sizing:border-box}
-body{background:var(--bg);color:var(--fg);font-family:var(--body);font-size:15px;line-height:1.5}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--body);font-size:15px;line-height:1.5}
 body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--surface)}
 h1,h2,h3{font-family:var(--display);text-wrap:balance;margin:0;line-height:1.2}
 h1{font-size:1.25rem}
@@ -40,14 +43,15 @@ header.top .wrap{display:flex;flex-wrap:wrap;align-items:center;justify-content:
 .seg{display:inline-flex;background:var(--surface-2);border:1px solid var(--line);border-radius:999px;padding:3px;gap:2px;flex-wrap:wrap}
 .seg button{border:0;background:transparent;padding:7px 14px;border-radius:999px;cursor:pointer;font-weight:600;font-size:.88rem;color:var(--muted)}
 .seg button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
-.demo{background:var(--info-soft);color:var(--info);font-size:.85rem}
-.demo .wrap{padding-block:8px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between}
+.status-bar{background:var(--ok-soft);color:var(--ok);font-size:.85rem}
+.status-bar.err-bar{background:var(--bad-soft);color:var(--bad)}
+.status-bar .wrap{padding-block:8px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between}
 main .wrap{padding-block:22px 60px;display:flex;flex-direction:column;gap:20px}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 .between{justify-content:space-between}
 .muted{color:var(--muted)}
 .small{font-size:.85rem}
-.btn{border:1px solid var(--line);background:var(--surface);padding:9px 16px;border-radius:8px;cursor:pointer;font-weight:600;font-size:.9rem;display:inline-flex;align-items:center;gap:6px}
+.btn{border:1px solid var(--line);background:var(--surface);padding:9px 16px;border-radius:8px;cursor:pointer;font-weight:600;font-size:.9rem;display:inline-flex;align-items:center;gap:6px;text-decoration:none}
 .btn:hover{border-color:var(--accent)}
 .btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 .btn.ok{background:var(--ok);color:var(--surface);border-color:var(--ok)}
@@ -80,7 +84,7 @@ textarea{min-height:70px;resize:vertical}
 .check{display:flex;gap:10px;align-items:flex-start;background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:12px}
 .check input{margin-top:4px;width:18px;height:18px;flex:none;accent-color:var(--accent)}
 .legal{font-size:.82rem;color:var(--muted);max-height:120px;overflow:auto;border-left:3px solid var(--line);padding-left:10px}
-.err{color:var(--bad);font-size:.85rem;font-weight:600}
+.err{color:var(--bad);font-size:.85rem;font-weight:600;margin:0}
 .geo{display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:.88rem}
 .geo code{font-variant-numeric:tabular-nums;background:var(--surface-2);border:1px solid var(--line);padding:3px 8px;border-radius:6px}
 .tablebox{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r);background:var(--surface)}
@@ -93,322 +97,513 @@ tbody tr.click:hover td{background:var(--accent-soft)}
 td.num{font-variant-numeric:tabular-nums;text-align:right}
 .drop{border:2px dashed var(--line);border-radius:var(--r);padding:18px;text-align:center;display:flex;flex-direction:column;gap:8px;align-items:center}
 .drop.has{border-style:solid;border-color:var(--accent);background:var(--accent-soft)}
-.preview{max-height:260px;border-radius:8px;border:1px solid var(--line)}
+.preview{max-height:260px;max-width:100%;border-radius:8px;border:1px solid var(--line);object-fit:contain}
 .split{display:grid;grid-template-columns:1.4fr 1fr;gap:16px}
 @media (max-width:760px){.split{grid-template-columns:1fr}}
 .mapbox svg{width:100%;height:auto;display:block}
 .legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:.8rem;color:var(--muted)}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:-1px}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(20px + env(safe-area-inset-bottom,0px));background:var(--fg);color:var(--bg);padding:10px 18px;border-radius:8px;font-weight:600;font-size:.9rem;z-index:20;max-width:calc(100% - 32px)}
-.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;counter-reset:s}
-.step{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px;font-size:.9rem;display:flex;flex-direction:column;gap:6px}
-.step b{font-family:var(--display)}
-.step b::before{counter-increment:s;content:counter(s) ". ";color:var(--accent)}
-.prose{max-width:68ch}
 .empty{padding:28px;text-align:center;color:var(--muted)}
 @media (prefers-reduced-motion:no-preference){.card,.btn{transition:border-color .15s}}
 </style>
+</head>
+<body>
 
 <header class="top">
   <div class="wrap">
     <div class="brand">
       <h1>Registro de Actas y Actividades</h1>
-      <small>Prototipo para 35 contratistas · versión de demostración</small>
+      <small>Control de 35 contratistas · conectado a Supabase</small>
     </div>
     <div class="seg" role="group" aria-label="Cambiar vista">
       <button type="button" id="r-profesor" data-role="profesor" aria-pressed="true">Profesor</button>
-      <button type="button" id="r-supervisor" data-role="supervisor" aria-pressed="false">Supervisor</button>    </div>
+      <button type="button" id="r-supervisor" data-role="supervisor" aria-pressed="false">Supervisor</button>
+    </div>
   </div>
 </header>
-<div class="demo">
+
+<div class="status-bar" id="status-bar">
   <div class="wrap">
-    <span>Datos de ejemplo. Los cambios se guardan solo en este navegador.</span>
-    <button type="button" class="btn link" id="reset" data-do="reset">Restablecer ejemplo</button>
+    <span id="status-text">Conectando con la base de datos…</span>
+    <button type="button" class="btn link" id="recargar" data-do="recargar" style="color:inherit">↻ Actualizar datos</button>
   </div>
 </div>
-<main><div class="wrap" id="app"></div></main>
+
+<main><div class="wrap" id="app"><div class="panel empty">Cargando datos desde Supabase…</div></div></main>
 <div class="toast" id="toast" hidden></div>
 
 <script>
 (function(){
-const LS='prototipo-actas-v1';
-const BARRIOS={'20 de Julio':[4.5703,-74.0950],'San Blas':[4.5765,-74.0800],'La Victoria':[4.5530,-74.0880],'Sosiego':[4.5840,-74.0905],'La Gloria':[4.5545,-74.0990],'Altamira':[4.5600,-74.0795]};
-const TIPOS=['Taller','Clase','Encuentro comunitario','Jornada deportiva','Actividad cultural'];
-const ESTADO={sin_acta:'Sin acta',pendiente:'En revisión',aprobada:'Aprobada',devuelta:'Devuelta'};
-const ESTADO_COLOR={sin_acta:'var(--bad)',pendiente:'var(--warn)',aprobada:'var(--ok)',devuelta:'var(--bad)'};
-const HABEAS='Autorizo de manera libre, previa, expresa e informada a la entidad para recolectar, almacenar, usar y suprimir mis datos personales (nombre, documento, edad, teléfono e imagen) con la finalidad de registrar mi participación en la actividad, hacer seguimiento y elaborar informes, conforme a la Ley 1581 de 2012 y el Decreto 1377 de 2013. Conozco mis derechos a conocer, actualizar, rectificar y suprimir mis datos y a revocar esta autorización. Para menores de edad, la autorización la da su representante legal.';
+/* ---------- CONFIGURACIÓN SUPABASE ---------- */
+const SUPABASE_URL = 'https://twrguavevscbbxqlirpp.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_dc7QIaN88p3Ur_e8G9p1wA_5OpUzCYn';
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
+/* ---------- CONSTANTES ---------- */
+const BARRIOS = {
+  '20 de Julio':[4.5703,-74.0950],
+  'San Blas':[4.5765,-74.0800],
+  'La Victoria':[4.5530,-74.0880],
+  'Sosiego':[4.5840,-74.0905],
+  'La Gloria':[4.5545,-74.0990],
+  'Altamira':[4.5600,-74.0795]
+};
+const TIPOS = ['Taller','Clase','Encuentro comunitario','Jornada deportiva','Actividad cultural'];
+const ESTADO = {sin_acta:'Sin acta',pendiente:'En revisión',aprobada:'Aprobada',devuelta:'Devuelta'};
+const ESTADO_COLOR = {sin_acta:'var(--bad)',pendiente:'var(--warn)',aprobada:'var(--ok)',devuelta:'var(--bad)'};
+const HABEAS = 'Autorizo de manera libre, previa, expresa e informada a la entidad para recolectar, almacenar, usar y suprimir mis datos personales (nombre, documento, edad, teléfono e imagen) con la finalidad de registrar mi participación en la actividad, hacer seguimiento y elaborar informes, conforme a la Ley 1581 de 2012 y el Decreto 1377 de 2013. Conozco mis derechos a conocer, actualizar, rectificar y suprimir mis datos y a revocar esta autorización. Para menores de edad, la autorización la da su representante legal.';
+
+/* ---------- UTILIDADES ---------- */
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-function uid(){return Math.random().toString(36).slice(2,9)}
 function fmtFecha(f){if(!f)return'';const[y,m,d]=f.split('-');const M=['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];return +d+' '+M[+m-1]+' '+y}
-
-function seed(){
-  let s=7;const rnd=()=>{s=(s*9301+49297)%233280;return s/233280};
-  const pick=a=>a[Math.floor(rnd()*a.length)];
-  const profs=[['p1','Laura Méndez','Danza'],['p2','Carlos Rojas','Fútbol'],['p3','Diana Pardo','Música'],['p4','Andrés Quintero','Teatro'],['p5','Paola Castillo','Artes plásticas'],['p6','Jorge Beltrán','Ajedrez']].map(([id,nombre,area])=>({id,nombre,area}));
-  const nom=['Valentina','Santiago','Mariana','Samuel','Isabella','Matías','Sofía','Juan José','Gabriela','Tomás','Luciana','Emiliano','Daniela','Miguel Ángel','Sara','Nicolás','Ana María','Felipe'];
-  const ape=['Gómez','Rodríguez','Martínez','López','Hernández','Ramírez','Torres','Vargas','Moreno','Rincón','Cárdenas','Suárez'];
-  const defs=[
-    ['p1','Taller de danza folclórica','Taller','2026-11-04','20 de Julio','Salón comunal 20 de Julio','aprobada'],
-    ['p2','Escuela de fútbol infantil','Jornada deportiva','2026-11-06','San Blas','Cancha sintética San Blas','aprobada'],
-    ['p3','Coro comunitario','Actividad cultural','2026-11-10','La Victoria','Casa de la cultura La Victoria','pendiente'],
-    ['p4','Laboratorio de teatro juvenil','Taller','2026-11-12','Sosiego','Colegio distrital, aula múltiple','pendiente'],
-    ['p5','Mural participativo','Encuentro comunitario','2026-11-15','La Gloria','Parque vecinal La Gloria','devuelta'],
-    ['p6','Torneo de ajedrez escolar','Actividad cultural','2026-11-18','Altamira','Biblioteca comunitaria Altamira','aprobada'],
-    ['p1','Danza urbana para jóvenes','Clase','2026-11-22','20 de Julio','Salón comunal 20 de Julio','pendiente'],
-    ['p2','Fútbol femenino sub-15','Jornada deportiva','2026-11-25','San Blas','Cancha sintética San Blas','sin_acta'],
-    ['p3','Iniciación musical (flauta)','Clase','2026-11-27','La Victoria','Casa de la cultura La Victoria','sin_acta'],
-    ['p1','Ensayo general muestra de fin de año','Encuentro comunitario','2026-12-03','Sosiego','Parque Sosiego','sin_acta']
-  ];
-  const acts=defs.map(([profId,nombre,tipo,fecha,barrio,lugar,estado])=>{
-    const c=BARRIOS[barrio];const n=6+Math.floor(rnd()*14);const ins=[];
-    for(let i=0;i<n;i++){ins.push({id:uid(),nombre:pick(nom)+' '+pick(ape)+' '+pick(ape),doc:'Ejemplo '+(1000+Math.floor(rnd()*8999)),edad:8+Math.floor(rnd()*50),tel:'300 000 '+String(1000+Math.floor(rnd()*8999)),autoriza:true})}
-    const tieneActa=estado!=='sin_acta';
-    return{id:uid(),profId,nombre,tipo,fecha,hora:'15:00',barrio,lugar,lat:+(c[0]+(rnd()-.5)*.004).toFixed(5),lng:+(c[1]+(rnd()-.5)*.004).toFixed(5),geoSimulada:true,estado,
-      acta:tieneActa?{nombre:'acta_'+fecha+'_'+profId+'.pdf',tipo:'application/pdf',tam:180000+Math.floor(rnd()*400000),fechaCarga:fecha,data:null}:null,
-      habeasConfirmado:tieneActa,observacion:estado==='devuelta'?'El acta no tiene la firma de dos asistentes. Por favor cargar de nuevo.':'',inscritos:ins}
-  });
-  return{profesores:profs,actividades:acts};
-}
-function load(){try{const r=localStorage.getItem(LS);if(r){const d=JSON.parse(r);if(d&&d.actividades)return d}}catch(e){}return seed()}
-function save(){try{localStorage.setItem(LS,JSON.stringify(S.data,(k,v)=>k==='data'&&typeof v==='string'&&v.length>1500000?null:v))}catch(e){}}
-
-const S={data:load(),role:'profesor',profId:'p1',view:'lista',actId:null,draftGeo:null,draftActa:null,f:{prof:'',estado:'',barrio:''},err:''};
-const app=document.getElementById('app');
-const prof=id=>S.data.profesores.find(p=>p.id===id)||{nombre:'—',area:''};
-const act=id=>S.data.actividades.find(a=>a.id===id);
-
-function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.hidden=false;clearTimeout(toast._t);toast._t=setTimeout(()=>t.hidden=true,2600)}
-function pill(e){return'<span class="pill p-'+e+'">'+ESTADO[e]+'</span>'}
-function mapsLink(a){return'https://www.google.com/maps?q='+a.lat+','+a.lng}
+function hoy(){return new Date().toISOString().slice(0,10)}
 function kb(n){return n>1048576?(n/1048576).toFixed(1)+' MB':Math.round(n/1024)+' KB'}
+function mapsLink(a){return'https://www.google.com/maps?q='+a.lat+','+a.lng}
+function pill(e){return'<span class="pill p-'+e+'">'+(ESTADO[e]||e)+'</span>'}
+function isImageUrl(url){return url && /\.(jpg|jpeg|png|gif|webp)(\?.*)?$/i.test(url)}
+function cleanFileName(name){return name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-zA-Z0-9._-]/g,'_')}
 
+function toast(msg){
+  const t=document.getElementById('toast');
+  t.textContent=msg;
+  t.hidden=false;
+  clearTimeout(toast._t);
+  toast._t=setTimeout(()=>t.hidden=true,3000);
+}
+function setStatus(msg, isErr){
+  const bar=document.getElementById('status-bar');
+  const txt=document.getElementById('status-text');
+  bar.className = isErr ? 'status-bar err-bar' : 'status-bar';
+  txt.textContent = msg;
+}
+
+/* ---------- ESTADO DE LA APP ---------- */
+const S = {
+  profesores: [],
+  actividades: [],
+  loading: true,
+  busy: false,
+  role: 'profesor',
+  profId: localStorage.getItem('ultimo_prof_id') || '',
+  view: 'lista',
+  actId: null,
+  draftGeo: null,
+  draftActa: null,
+  draftFile: null,
+  f: {prof:'',estado:'',barrio:''},
+  err: '',
+  errActa: ''
+};
+
+const app = document.getElementById('app');
+const prof = id => S.profesores.find(p=>p.id===id) || {nombre:'Sin asignar',area:''};
+const act = id => S.actividades.find(a=>a.id===id);
+
+/* ---------- CARGA DESDE SUPABASE ---------- */
+async function loadAll(silent){
+  if(!silent){ S.loading = true; render(); }
+  try{
+    const [resProf, resAct, resIns] = await Promise.all([
+      sb.from('profesores').select('*').order('nombre', {ascending:true}),
+      sb.from('actividades').select('*').order('fecha', {ascending:false}).order('creado_en', {ascending:false}),
+      sb.from('inscritos').select('*').order('creado_en', {ascending:true})
+    ]);
+    if(resProf.error) throw resProf.error;
+    if(resAct.error) throw resAct.error;
+    if(resIns.error) throw resIns.error;
+
+    S.profesores = resProf.data || [];
+    if(!S.profId || !S.profesores.some(p=>p.id===S.profId)){
+      S.profId = S.profesores.length ? S.profesores[0].id : '';
+    }
+    const insByAct = {};
+    (resIns.data || []).forEach(i=>{
+      if(!insByAct[i.actividad_id]) insByAct[i.actividad_id] = [];
+      insByAct[i.actividad_id].push(i);
+    });
+    S.actividades = (resAct.data || []).map(a=>Object.assign({}, a, {
+      inscritos: insByAct[a.id] || []
+    }));
+
+    S.loading = false;
+    setStatus('Conectado a Supabase · ' + S.profesores.length + ' profesores · ' + S.actividades.length + ' actividades', false);
+    render();
+  }catch(e){
+    S.loading = false;
+    console.error(e);
+    setStatus('Error al conectar con Supabase: ' + (e.message || e), true);
+    render();
+  }
+}
+
+/* ---------- RENDER ---------- */
 function render(){
-  document.querySelectorAll('.seg button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.role===S.role)));
-  if(S.role==='profesor')app.innerHTML=S.view==='nueva'?vNueva():S.view==='detalle'?vDetalleProf():vListaProf();
-  else if(S.role==='supervisor')app.innerHTML=S.view==='detalle'?vDetalleSup():vSupervisor();
-  else app.innerHTML=vOffice();
+  document.querySelectorAll('.seg button').forEach(b=>b.setAttribute('aria-pressed', String(b.dataset.role===S.role)));
+  if(S.loading){
+    app.innerHTML = '<div class="panel empty">Cargando datos desde Supabase…</div>';
+    return;
+  }
+  if(S.role==='profesor'){
+    app.innerHTML = S.view==='nueva' ? vNueva() : S.view==='detalle' ? vDetalleProf() : vListaProf();
+  }else{
+    app.innerHTML = S.view==='detalle' ? vDetalleSup() : vSupervisor();
+  }
 }
 
-/* ---------- PROFESOR ---------- */
+/* ---------- VISTAS PROFESOR ---------- */
 function selectorProf(){
-  return'<div class="row small"><label class="lbl" for="sel-prof">Ingresaste como</label><select id="sel-prof" style="width:auto">'+
-  S.data.profesores.map(p=>'<option value="'+p.id+'"'+(p.id===S.profId?' selected':'')+'>'+esc(p.nombre)+' · '+esc(p.area)+'</option>').join('')+
-  '</select><span class="muted">En la versión real se entra con el correo institucional.</span></div>';
-}
-function vListaProf(){
-  const mias=S.data.actividades.filter(a=>a.profId===S.profId).sort((a,b)=>b.fecha.localeCompare(a.fecha));
-  const sinActa=mias.filter(a=>a.estado==='sin_acta'||a.estado==='devuelta').length;
-  return selectorProf()+
-  '<div class="row between"><div><h2>Mis actividades</h2><p class="muted small" style="margin:4px 0 0">'+mias.length+' registradas'+(sinActa?' · <strong style="color:var(--bad)">'+sinActa+' necesitan acta</strong>':'')+'</p></div>'+
-  '<button type="button" class="btn primary" id="nueva" data-do="nueva">+ Registrar actividad</button></div>'+
-  (mias.length?'<div class="cards">'+mias.map(a=>
-    '<button type="button" class="card" id="c-'+a.id+'" data-do="abrir" data-id="'+a.id+'"><div class="row between" style="width:100%"><span class="muted small">'+fmtFecha(a.fecha)+' · '+esc(a.hora)+'</span>'+pill(a.estado)+'</div>'+
-    '<h3>'+esc(a.nombre)+'</h3><div class="meta"><span>'+esc(a.tipo)+'</span><span>'+esc(a.barrio)+'</span><span>'+a.inscritos.length+' inscritos</span></div></button>').join('')+'</div>'
-  :'<div class="panel empty">Todavía no tienes actividades. Usa “Registrar actividad” para crear la primera.</div>');
-}
-function vNueva(){
-  const g=S.draftGeo;
-  return'<div class="row"><button type="button" class="btn link" id="volver" data-do="volver">← Mis actividades</button></div>'+
-  '<div class="panel"><h2>Registrar actividad</h2><p class="muted small" style="margin:0">Después de crearla podrás inscribir a los asistentes y cargar el acta.</p>'+
-  '<form class="grid" id="f-nueva" novalidate>'+
-  '<div class="field full"><label class="lbl" for="n-nombre">Nombre de la actividad</label><input type="text" id="n-nombre" required placeholder="Ej. Taller de danza folclórica"></div>'+
-  '<div class="field"><label class="lbl" for="n-tipo">Tipo</label><select id="n-tipo">'+TIPOS.map(t=>'<option>'+t+'</option>').join('')+'</select></div>'+
-  '<div class="field"><label class="lbl" for="n-fecha">Fecha</label><input type="date" id="n-fecha" value="2026-12-05" required></div>'+
-  '<div class="field"><label class="lbl" for="n-hora">Hora</label><input type="time" id="n-hora" value="15:00"></div>'+
-  '<div class="field"><label class="lbl" for="n-barrio">Barrio</label><select id="n-barrio">'+Object.keys(BARRIOS).map(b=>'<option>'+b+'</option>').join('')+'</select></div>'+
-  '<div class="field full"><label class="lbl" for="n-lugar">Lugar o dirección</label><input type="text" id="n-lugar" required placeholder="Ej. Salón comunal, Calle 27 Sur"></div>'+
-  '<div class="field full"><span class="lbl">Ubicación</span><div class="geo" id="geo-box">'+
-  (g?'<code>'+g.lat.toFixed(5)+', '+g.lng.toFixed(5)+'</code><span class="pill '+(g.sim?'p-pendiente':'p-aprobada')+'">'+(g.sim?'Simulada para la demo':'GPS del dispositivo')+'</span><a href="'+mapsLink(g)+'" target="_blank" rel="noopener">Ver en mapa</a>'
-     :'<button type="button" class="btn" id="tomar-geo" data-do="geo">📍 Tomar ubicación actual</button><span class="muted small">En la app real se toma del GPS del celular al registrar.</span>')+
-  '</div></div>'+
-  (S.err?'<p class="err field full" role="alert">'+esc(S.err)+'</p>':'')+
-  '<div class="field full"><div class="row"><button type="submit" class="btn primary" id="crear">Crear actividad</button><button type="button" class="btn" id="cancelar" data-do="volver">Cancelar</button></div></div>'+
-  '</form></div>';
-}
-function vDetalleProf(){
-  const a=act(S.actId);if(!a){S.view='lista';return vListaProf()}
-  const puedeActa=a.estado==='sin_acta'||a.estado==='devuelta';
-  const d=S.draftActa;
-  return'<div class="row"><button type="button" class="btn link" id="volver" data-do="volver">← Mis actividades</button></div>'+
-  '<div class="panel"><div class="row between"><div><p class="muted small" style="margin:0">'+esc(a.tipo)+' · '+fmtFecha(a.fecha)+' · '+esc(a.hora)+'</p><h2>'+esc(a.nombre)+'</h2></div>'+pill(a.estado)+'</div>'+
-  '<div class="geo"><span>'+esc(a.lugar)+', '+esc(a.barrio)+'</span><code>'+a.lat.toFixed(5)+', '+a.lng.toFixed(5)+'</code><a href="'+mapsLink(a)+'" target="_blank" rel="noopener">Ver en mapa</a></div>'+
-  (a.estado==='devuelta'&&a.observacion?'<div class="check" style="border-color:var(--bad)"><div><strong style="color:var(--bad)">Devuelta por el supervisor:</strong> '+esc(a.observacion)+'</div></div>':'')+
-  '</div>'+
-  '<div class="split">'+
-  '<div class="panel"><div class="row between"><h3>Inscritos ('+a.inscritos.length+')</h3></div>'+
-  '<form class="grid" id="f-ins" novalidate style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr))">'+
-  '<div class="field"><label class="lbl" for="i-nombre">Nombre completo</label><input type="text" id="i-nombre"></div>'+
-  '<div class="field"><label class="lbl" for="i-doc">Documento</label><input type="text" id="i-doc"></div>'+
-  '<div class="field"><label class="lbl" for="i-edad">Edad</label><input type="number" id="i-edad" min="1" max="110"></div>'+
-  '<div class="field"><label class="lbl" for="i-tel">Teléfono</label><input type="tel" id="i-tel"></div>'+
-  '<div class="field full"><label class="check" for="i-hab"><input type="checkbox" id="i-hab"><span><strong>La persona (o su acudiente) autoriza el tratamiento de datos personales.</strong><span class="legal" style="display:block;margin-top:6px">'+HABEAS+'</span></span></label></div>'+
-  (S.err?'<p class="err field full" role="alert">'+esc(S.err)+'</p>':'')+
-  '<div class="field full"><div class="row"><button type="submit" class="btn primary" id="inscribir">Inscribir</button></div></div></form>'+
-  tablaIns(a,true)+'</div>'+
-  '<div class="panel"><h3>Acta de la actividad</h3>'+
-  (a.acta&&!puedeActa?actaInfo(a):
-   (a.acta?'<p class="small muted" style="margin:0">Acta anterior: '+esc(a.acta.nombre)+'</p>':'')+
-   '<div class="drop'+(d?' has':'')+'"><span>'+(d?'<strong>'+esc(d.nombre)+'</strong> · '+kb(d.tam):'Foto o PDF del acta firmada con la lista de asistencia')+'</span>'+
-   '<label class="btn" for="acta-file">'+(d?'Cambiar archivo':'Elegir archivo')+'</label><input type="file" id="acta-file" accept="image/*,application/pdf" hidden></div>'+
-   (d&&d.data&&d.tipo.startsWith('image/')?'<img class="preview" alt="Vista previa del acta" src="'+d.data+'">':'')+
-   '<label class="check" for="a-hab"><input type="checkbox" id="a-hab"><span><strong>Confirmo que el acta incluye la autorización de tratamiento de datos (habeas data) firmada por los asistentes.</strong></span></label>'+
-   (S.errActa?'<p class="err" role="alert">'+esc(S.errActa)+'</p>':'')+
-   '<button type="button" class="btn primary" id="enviar-acta" data-do="enviarActa">Enviar acta a revisión</button>'+
-   '<p class="small muted" style="margin:0">En la versión real, al enviar llega un correo de confirmación al profesor y un aviso al supervisor.</p>')+
-  '</div></div>';
-}
-function actaInfo(a){
-  return'<div class="check"><div><strong>'+esc(a.acta.nombre)+'</strong><br><span class="small muted">'+kb(a.acta.tam)+' · cargada el '+fmtFecha(a.acta.fechaCarga)+' · habeas data '+(a.habeasConfirmado?'confirmado':'sin confirmar')+'</span></div></div>'+
-  (a.acta.data&&a.acta.tipo.startsWith('image/')?'<img class="preview" alt="Acta cargada" src="'+a.acta.data+'">':'');
-}
-function tablaIns(a,borrar){
-  if(!a.inscritos.length)return'<div class="empty">Aún no hay inscritos.</div>';
-  return'<div class="tablebox"><table><thead><tr><th>#</th><th>Nombre</th><th>Documento</th><th>Edad</th><th>Teléfono</th><th>Habeas data</th>'+(borrar?'<th></th>':'')+'</tr></thead><tbody>'+
-  a.inscritos.map((p,i)=>'<tr><td class="num">'+(i+1)+'</td><td>'+esc(p.nombre)+'</td><td>'+esc(p.doc)+'</td><td class="num">'+esc(p.edad)+'</td><td>'+esc(p.tel)+'</td><td>'+(p.autoriza?'<span class="pill p-aprobada">Autorizó</span>':'<span class="pill p-sin_acta">No</span>')+'</td>'+
-  (borrar?'<td><button type="button" class="btn link" style="color:var(--bad)" id="del-'+p.id+'" data-do="delIns" data-id="'+p.id+'">Quitar</button></td>':'')+'</tr>').join('')+'</tbody></table></div>';
+  if(!S.profesores.length){
+    return '<div class="panel"><p class="err">Aún no hay profesores registrados en la tabla <code>profesores</code> de Supabase.</p><p class="small muted" style="margin:0">Agrega los contratistas en el SQL Editor o en el Table Editor de Supabase y haz clic en <strong>Actualizar datos</strong>.</p></div>';
+  }
+  return '<div class="row small"><label class="lbl" for="sel-prof">Ingresaste como</label><select id="sel-prof" style="width:auto">'+
+    S.profesores.map(p=>'<option value="'+esc(p.id)+'"'+(p.id===S.profId?' selected':'')+'>'+esc(p.nombre)+(p.area?' · '+esc(p.area):'')+'</option>').join('')+
+    '</select></div>';
 }
 
-/* ---------- SUPERVISOR ---------- */
-function filtradas(){return S.data.actividades.filter(a=>(!S.f.prof||a.profId===S.f.prof)&&(!S.f.estado||a.estado===S.f.estado)&&(!S.f.barrio||a.barrio===S.f.barrio)).sort((a,b)=>b.fecha.localeCompare(a.fecha))}
-function vSupervisor(){
-  const all=S.data.actividades,L=filtradas();
-  const ins=all.reduce((n,a)=>n+a.inscritos.length,0);
-  const rev=all.filter(a=>a.estado==='pendiente').length;
-  const falt=all.filter(a=>a.estado==='sin_acta'||a.estado==='devuelta').length;
-  const profAct=new Set(all.map(a=>a.profId)).size;
-  return'<div class="kpis">'+
-  '<div class="kpi"><b>'+all.length+'</b><span>Actividades registradas</span></div>'+
-  '<div class="kpi"><b>'+ins+'</b><span>Personas inscritas</span></div>'+
-  '<div class="kpi warn"><b>'+rev+'</b><span>Actas por revisar</span></div>'+
-  '<div class="kpi alert"><b>'+falt+'</b><span>Sin acta o devueltas</span></div>'+
-  '<div class="kpi"><b>'+profAct+' <span style="font-size:1rem">de 35</span></b><span>Contratistas con registros</span></div>'+
-  '</div>'+
-  '<div class="split"><div class="panel"><div class="row between"><h3>Actividades</h3><span class="muted small">'+L.length+' de '+all.length+'</span></div>'+
-  '<div class="row">'+
-  '<select id="f-prof" aria-label="Filtrar por profesor" style="width:auto"><option value="">Todos los profesores</option>'+S.data.profesores.map(p=>'<option value="'+p.id+'"'+(S.f.prof===p.id?' selected':'')+'>'+esc(p.nombre)+'</option>').join('')+'</select>'+
-  '<select id="f-estado" aria-label="Filtrar por estado" style="width:auto"><option value="">Todos los estados</option>'+Object.keys(ESTADO).map(k=>'<option value="'+k+'"'+(S.f.estado===k?' selected':'')+'>'+ESTADO[k]+'</option>').join('')+'</select>'+
-  '<select id="f-barrio" aria-label="Filtrar por barrio" style="width:auto"><option value="">Todos los barrios</option>'+Object.keys(BARRIOS).map(b=>'<option'+(S.f.barrio===b?' selected':'')+'>'+b+'</option>').join('')+'</select>'+
-  '</div>'+
-  (L.length?'<div class="tablebox"><table><thead><tr><th>Fecha</th><th>Actividad</th><th>Profesor</th><th>Barrio</th><th>Inscritos</th><th>Estado</th></tr></thead><tbody>'+
-  L.map(a=>'<tr class="click" tabindex="0" data-do="abrir" data-id="'+a.id+'"><td>'+fmtFecha(a.fecha)+'</td><td>'+esc(a.nombre)+'</td><td>'+esc(prof(a.profId).nombre)+'</td><td>'+esc(a.barrio)+'</td><td class="num">'+a.inscritos.length+'</td><td>'+pill(a.estado)+'</td></tr>').join('')+
-  '</tbody></table></div>':'<div class="empty">Ninguna actividad cumple los filtros.</div>')+
-  '</div><div class="panel mapbox"><h3>Dónde se hicieron</h3>'+mapa(L)+
-  '<div class="legend">'+Object.keys(ESTADO).filter(k=>k!=='devuelta').map(k=>'<span><i style="background:'+ESTADO_COLOR[k]+'"></i>'+(k==='sin_acta'?'Sin acta o devuelta':ESTADO[k])+'</span>').join('')+'</div>'+
-  '<p class="small muted" style="margin:0">Mapa esquemático de las actividades por barrio.</p></div></div>';
+function vListaProf(){
+  const mias = S.actividades.filter(a=>a.prof_id===S.profId);
+  const sinActa = mias.filter(a=>a.estado==='sin_acta'||a.estado==='devuelta').length;
+  return selectorProf()+
+    '<div class="row between"><div><h2>Mis actividades</h2><p class="muted small" style="margin:4px 0 0">'+mias.length+' registradas'+(sinActa?' · <strong style="color:var(--bad)">'+sinActa+' necesitan acta</strong>':'')+'</p></div>'+
+    '<button type="button" class="btn primary" id="nueva" data-do="nueva"'+(!S.profesores.length?' disabled':'')+'>+ Registrar actividad</button></div>'+
+    (mias.length ? '<div class="cards">'+mias.map(a=>
+      '<button type="button" class="card" data-do="abrir" data-id="'+esc(a.id)+'"><div class="row between" style="width:100%"><span class="muted small">'+fmtFecha(a.fecha)+' · '+esc(a.hora||'')+'</span>'+pill(a.estado)+'</div>'+
+      '<h3>'+esc(a.nombre)+'</h3><div class="meta"><span>'+esc(a.tipo||'')+'</span><span>'+esc(a.barrio||'')+'</span><span>'+a.inscritos.length+' inscritos</span></div></button>'
+    ).join('')+'</div>'
+    : '<div class="panel empty">Todavía no tienes actividades registradas. Usa “+ Registrar actividad” para crear la primera.</div>');
 }
+
+function vNueva(){
+  const g = S.draftGeo;
+  return '<div class="row"><button type="button" class="btn link" data-do="volver">← Mis actividades</button></div>'+
+    '<div class="panel"><h2>Registrar actividad</h2><p class="muted small" style="margin:0">Después de crearla podrás inscribir a los asistentes y cargar el acta.</p>'+
+    '<form class="grid" id="f-nueva" novalidate>'+
+    '<div class="field full"><label class="lbl" for="n-nombre">Nombre de la actividad</label><input type="text" id="n-nombre" required placeholder="Ej. Taller de danza folclórica"></div>'+
+    '<div class="field"><label class="lbl" for="n-tipo">Tipo</label><select id="n-tipo">'+TIPOS.map(t=>'<option>'+t+'</option>').join('')+'</select></div>'+
+    '<div class="field"><label class="lbl" for="n-fecha">Fecha</label><input type="date" id="n-fecha" value="'+hoy()+'" required></div>'+
+    '<div class="field"><label class="lbl" for="n-hora">Hora</label><input type="time" id="n-hora" value="15:00"></div>'+
+    '<div class="field"><label class="lbl" for="n-barrio">Barrio</label><select id="n-barrio">'+Object.keys(BARRIOS).map(b=>'<option>'+b+'</option>').join('')+'</select></div>'+
+    '<div class="field full"><label class="lbl" for="n-lugar">Lugar o dirección</label><input type="text" id="n-lugar" required placeholder="Ej. Salón comunal, Calle 27 Sur"></div>'+
+    '<div class="field full"><span class="lbl">Ubicación</span><div class="geo" id="geo-box">'+
+    (g ? '<code>'+g.lat.toFixed(5)+', '+g.lng.toFixed(5)+'</code><span class="pill '+(g.sim?'p-pendiente':'p-aprobada')+'">'+(g.sim?'Aproximada por barrio':'GPS del dispositivo')+'</span><a href="'+mapsLink(g)+'" target="_blank" rel="noopener">Ver en mapa</a>'
+       : '<button type="button" class="btn" id="tomar-geo" data-do="geo">📍 Tomar ubicación actual</button><span class="muted small">Si no activas GPS, se usará la ubicación aproximada del barrio.</span>')+
+    '</div></div>'+
+    (S.err ? '<p class="err field full" role="alert">'+esc(S.err)+'</p>' : '')+
+    '<div class="field full"><div class="row"><button type="submit" class="btn primary" id="crear"'+(S.busy?' disabled':'')+'>'+(S.busy?'Guardando…':'Crear actividad')+'</button><button type="button" class="btn" data-do="volver">Cancelar</button></div></div>'+
+    '</form></div>';
+}
+
+function vDetalleProf(){
+  const a = act(S.actId);
+  if(!a){ S.view='lista'; return vListaProf(); }
+  const puedeActa = a.estado==='sin_acta' || a.estado==='devuelta';
+  const d = S.draftActa;
+  return '<div class="row"><button type="button" class="btn link" data-do="volver">← Mis actividades</button></div>'+
+    '<div class="panel"><div class="row between"><div><p class="muted small" style="margin:0">'+esc(a.tipo)+' · '+fmtFecha(a.fecha)+' · '+esc(a.hora||'')+'</p><h2>'+esc(a.nombre)+'</h2></div>'+pill(a.estado)+'</div>'+
+    '<div class="geo"><span>'+esc(a.lugar)+', '+esc(a.barrio)+'</span>'+(a.lat&&a.lng?'<code>'+Number(a.lat).toFixed(5)+', '+Number(a.lng).toFixed(5)+'</code><a href="'+mapsLink(a)+'" target="_blank" rel="noopener">Ver en mapa</a>':'')+'</div>'+
+    (a.estado==='devuelta'&&a.observacion?'<div class="check" style="border-color:var(--bad)"><div><strong style="color:var(--bad)">Devuelta por el supervisor:</strong> '+esc(a.observacion)+'</div></div>':'')+
+    '</div>'+
+    '<div class="split">'+
+    '<div class="panel"><div class="row between"><h3>Inscritos ('+a.inscritos.length+')</h3></div>'+
+    '<form class="grid" id="f-ins" novalidate style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr))">'+
+    '<div class="field"><label class="lbl" for="i-nombre">Nombre completo</label><input type="text" id="i-nombre"></div>'+
+    '<div class="field"><label class="lbl" for="i-doc">Documento</label><input type="text" id="i-doc"></div>'+
+    '<div class="field"><label class="lbl" for="i-edad">Edad</label><input type="number" id="i-edad" min="1" max="110"></div>'+
+    '<div class="field"><label class="lbl" for="i-tel">Teléfono</label><input type="tel" id="i-tel"></div>'+
+    '<div class="field full"><label class="check" for="i-hab"><input type="checkbox" id="i-hab"><span><strong>La persona (o su acudiente) autoriza el tratamiento de datos personales.</strong><span class="legal" style="display:block;margin-top:6px">'+HABEAS+'</span></span></label></div>'+
+    (S.err ? '<p class="err field full" role="alert">'+esc(S.err)+'</p>' : '')+
+    '<div class="field full"><div class="row"><button type="submit" class="btn primary" id="inscribir"'+(S.busy?' disabled':'')+'>'+(S.busy?'Guardando…':'Inscribir')+'</button></div></div></form>'+
+    tablaIns(a, true)+'</div>'+
+    '<div class="panel"><h3>Acta de la actividad</h3>'+
+    (a.acta_url && !puedeActa ? actaInfo(a) :
+      (a.acta_nombre ? '<p class="small muted" style="margin:0">Acta anterior: '+esc(a.acta_nombre)+'</p>' : '')+
+      '<div class="drop'+(d?' has':'')+'"><span>'+(d?'<strong>'+esc(d.nombre)+'</strong> · '+kb(d.tam):'Foto o PDF del acta firmada con la lista de asistencia')+'</span>'+
+      '<label class="btn" for="acta-file">'+(d?'Cambiar archivo':'Elegir archivo')+'</label><input type="file" id="acta-file" accept="image/*,application/pdf" hidden></div>'+
+      (d && d.preview ? '<img class="preview" alt="Vista previa del acta" src="'+d.preview+'">' : '')+
+      '<label class="check" for="a-hab"><input type="checkbox" id="a-hab"><span><strong>Confirmo que el acta incluye la autorización de tratamiento de datos (habeas data) firmada por los asistentes.</strong></span></label>'+
+      (S.errActa ? '<p class="err" role="alert">'+esc(S.errActa)+'</p>' : '')+
+      '<button type="button" class="btn primary" id="enviar-acta" data-do="enviarActa"'+(S.busy?' disabled':'')+'>'+(S.busy?'Subiendo acta…':'Enviar acta a revisión')+'</button>'
+    )+
+    '</div></div>';
+}
+
+function actaInfo(a){
+  return '<div class="check"><div><strong>'+esc(a.acta_nombre||'Acta cargada')+'</strong><br><span class="small muted">Habeas data '+(a.habeas_confirmado?'confirmado':'sin confirmar')+'</span>'+
+    (a.acta_url ? '<div style="margin-top:8px"><a class="btn" href="'+esc(a.acta_url)+'" target="_blank" rel="noopener">Abrir / Descargar acta</a></div>' : '')+
+    '</div></div>'+
+    (isImageUrl(a.acta_url) ? '<img class="preview" alt="Acta cargada" src="'+esc(a.acta_url)+'">' : '');
+}
+
+function tablaIns(a, borrar){
+  if(!a.inscritos.length) return '<div class="empty">Aún no hay inscritos.</div>';
+  return '<div class="tablebox"><table><thead><tr><th>#</th><th>Nombre</th><th>Documento</th><th>Edad</th><th>Teléfono</th><th>Habeas data</th>'+(borrar?'<th></th>':'')+'</tr></thead><tbody>'+
+    a.inscritos.map((p,i)=>'<tr><td class="num">'+(i+1)+'</td><td>'+esc(p.nombre)+'</td><td>'+esc(p.documento)+'</td><td class="num">'+esc(p.edad==null?'':p.edad)+'</td><td>'+esc(p.telefono||'')+'</td><td>'+(p.autoriza?'<span class="pill p-aprobada">Autorizó</span>':'<span class="pill p-sin_acta">No</span>')+'</td>'+
+    (borrar?'<td><button type="button" class="btn link" style="color:var(--bad)" data-do="delIns" data-id="'+esc(p.id)+'">Quitar</button></td>':'')+'</tr>').join('')+
+    '</tbody></table></div>';
+}
+
+/* ---------- VISTAS SUPERVISOR ---------- */
+function filtradas(){
+  return S.actividades.filter(a=>
+    (!S.f.prof || a.prof_id===S.f.prof) &&
+    (!S.f.estado || a.estado===S.f.estado) &&
+    (!S.f.barrio || a.barrio===S.f.barrio)
+  );
+}
+
+function vSupervisor(){
+  const all = S.actividades, L = filtradas();
+  const ins = all.reduce((n,a)=>n+a.inscritos.length, 0);
+  const rev = all.filter(a=>a.estado==='pendiente').length;
+  const falt = all.filter(a=>a.estado==='sin_acta'||a.estado==='devuelta').length;
+  const profAct = new Set(all.map(a=>a.prof_id)).size;
+  return '<div class="kpis">'+
+    '<div class="kpi"><b>'+all.length+'</b><span>Actividades registradas</span></div>'+
+    '<div class="kpi"><b>'+ins+'</b><span>Personas inscritas</span></div>'+
+    '<div class="kpi warn"><b>'+rev+'</b><span>Actas por revisar</span></div>'+
+    '<div class="kpi alert"><b>'+falt+'</b><span>Sin acta o devueltas</span></div>'+
+    '<div class="kpi"><b>'+profAct+' <span style="font-size:1rem">de '+Math.max(35, S.profesores.length)+'</span></b><span>Contratistas con registros</span></div>'+
+    '</div>'+
+    '<div class="split"><div class="panel"><div class="row between"><h3>Actividades</h3><span class="muted small">'+L.length+' de '+all.length+'</span></div>'+
+    '<div class="row">'+
+    '<select id="f-prof" aria-label="Filtrar por profesor" style="width:auto"><option value="">Todos los profesores</option>'+S.profesores.map(p=>'<option value="'+esc(p.id)+'"'+(S.f.prof===p.id?' selected':'')+'>'+esc(p.nombre)+'</option>').join('')+'</select>'+
+    '<select id="f-estado" aria-label="Filtrar por estado" style="width:auto"><option value="">Todos los estados</option>'+Object.keys(ESTADO).map(k=>'<option value="'+k+'"'+(S.f.estado===k?' selected':'')+'>'+ESTADO[k]+'</option>').join('')+'</select>'+
+    '<select id="f-barrio" aria-label="Filtrar por barrio" style="width:auto"><option value="">Todos los barrios</option>'+Object.keys(BARRIOS).map(b=>'<option'+(S.f.barrio===b?' selected':'')+'>'+b+'</option>').join('')+'</select>'+
+    '</div>'+
+    (L.length ? '<div class="tablebox"><table><thead><tr><th>Fecha</th><th>Actividad</th><th>Profesor</th><th>Barrio</th><th>Inscritos</th><th>Estado</th></tr></thead><tbody>'+
+      L.map(a=>'<tr class="click" tabindex="0" data-do="abrir" data-id="'+esc(a.id)+'"><td>'+fmtFecha(a.fecha)+'</td><td>'+esc(a.nombre)+'</td><td>'+esc(prof(a.prof_id).nombre)+'</td><td>'+esc(a.barrio||'')+'</td><td class="num">'+a.inscritos.length+'</td><td>'+pill(a.estado)+'</td></tr>').join('')+
+      '</tbody></table></div>' : '<div class="empty">Ninguna actividad cumple los filtros.</div>')+
+    '</div><div class="panel mapbox"><h3>Dónde se hicieron</h3>'+mapa(L)+
+    '<div class="legend">'+Object.keys(ESTADO).filter(k=>k!=='devuelta').map(k=>'<span><i style="background:'+ESTADO_COLOR[k]+'"></i>'+(k==='sin_acta'?'Sin acta o devuelta':ESTADO[k])+'</span>').join('')+'</div>'+
+    '<p class="small muted" style="margin:0">Mapa esquemático de las actividades por barrio.</p></div></div>';
+}
+
 function mapa(L){
   const W=360,H=300,la0=4.548,la1=4.590,lo0=-74.104,lo1=-74.074;
-  const x=lng=>20+(lng-lo0)/(lo1-lo0)*(W-40),y=lat=>H-20-(lat-la0)/(la1-la0)*(H-40);
+  const x=lng=>20+(lng-lo0)/(lo1-lo0)*(W-40), y=lat=>H-20-(lat-la0)/(la1-la0)*(H-40);
   let s='<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Ubicación de las actividades por barrio"><rect x="1" y="1" width="'+(W-2)+'" height="'+(H-2)+'" rx="8" fill="var(--surface-2)" stroke="var(--line)"/>';
   for(let i=1;i<6;i++){s+='<line x1="'+(i*W/6)+'" y1="6" x2="'+(i*W/6)+'" y2="'+(H-6)+'" stroke="var(--line)" stroke-dasharray="2 4"/><line x1="6" y1="'+(i*H/6)+'" x2="'+(W-6)+'" y2="'+(i*H/6)+'" stroke="var(--line)" stroke-dasharray="2 4"/>'}
   Object.entries(BARRIOS).forEach(([b,[la,lo]])=>{s+='<text x="'+x(lo)+'" y="'+(y(la)+22)+'" text-anchor="middle" font-size="11" fill="var(--muted)">'+b+'</text>'});
-  L.forEach(a=>{const c=a.estado==='devuelta'?'sin_acta':a.estado;s+='<circle cx="'+x(a.lng).toFixed(1)+'" cy="'+y(a.lat).toFixed(1)+'" r="'+(5+Math.min(a.inscritos.length,20)/4)+'" fill="'+ESTADO_COLOR[c]+'" fill-opacity=".75" stroke="var(--surface)" stroke-width="1.5"><title>'+esc(a.nombre)+' · '+a.inscritos.length+' inscritos</title></circle>'});
+  L.forEach(a=>{
+    if(a.lat==null || a.lng==null) return;
+    const c=a.estado==='devuelta'?'sin_acta':a.estado;
+    s+='<circle cx="'+x(a.lng).toFixed(1)+'" cy="'+y(a.lat).toFixed(1)+'" r="'+(5+Math.min(a.inscritos.length,20)/4)+'" fill="'+ESTADO_COLOR[c]+'" fill-opacity=".75" stroke="var(--surface)" stroke-width="1.5"><title>'+esc(a.nombre)+' · '+a.inscritos.length+' inscritos</title></circle>';
+  });
   s+='<text x="'+(W-12)+'" y="18" text-anchor="end" font-size="11" fill="var(--muted)">N ↑</text></svg>';
   return s;
 }
+
 function vDetalleSup(){
-  const a=act(S.actId);if(!a){S.view='lista';return vSupervisor()}
-  const menores=a.inscritos.filter(p=>+p.edad<18).length;
-  return'<div class="row"><button type="button" class="btn link" id="volver" data-do="volver">← Todas las actividades</button></div>'+
-  '<div class="panel"><div class="row between"><div><p class="muted small" style="margin:0">'+esc(prof(a.profId).nombre)+' · '+esc(prof(a.profId).area)+'</p><h2>'+esc(a.nombre)+'</h2></div>'+pill(a.estado)+'</div>'+
-  '<div class="geo"><span>'+esc(a.tipo)+' · '+fmtFecha(a.fecha)+' · '+esc(a.hora)+'</span><span>'+esc(a.lugar)+', '+esc(a.barrio)+'</span><code>'+a.lat.toFixed(5)+', '+a.lng.toFixed(5)+'</code><a href="'+mapsLink(a)+'" target="_blank" rel="noopener">Ver en mapa</a></div></div>'+
-  '<div class="split"><div class="panel"><div class="row between"><h3>Listado de inscritos ('+a.inscritos.length+')</h3><span class="small muted">'+menores+' menores de edad</span></div>'+tablaIns(a,false)+'</div>'+
-  '<div class="panel"><h3>Revisión del acta</h3>'+
-  (a.acta?actaInfo(a):'<div class="empty">El profesor aún no ha cargado el acta.</div>')+
-  (a.estado==='pendiente'?
-   '<div class="field"><label class="lbl" for="obs">Observación (obligatoria para devolver)</label><textarea id="obs" placeholder="Ej. Falta la firma de un asistente"></textarea></div>'+
-   (S.err?'<p class="err" role="alert">'+esc(S.err)+'</p>':'')+
-   '<div class="row"><button type="button" class="btn ok" id="aprobar" data-do="aprobar">Aprobar acta</button><button type="button" class="btn bad" id="devolver" data-do="devolver">Devolver al profesor</button></div>'
-   :(a.observacion?'<p class="small" style="margin:0"><strong>Observación:</strong> '+esc(a.observacion)+'</p>':''))+
-  '</div></div>';
+  const a = act(S.actId);
+  if(!a){ S.view='lista'; return vSupervisor(); }
+  const menores = a.inscritos.filter(p=>p.edad!=null && +p.edad<18).length;
+  return '<div class="row"><button type="button" class="btn link" data-do="volver">← Todas las actividades</button></div>'+
+    '<div class="panel"><div class="row between"><div><p class="muted small" style="margin:0">'+esc(prof(a.prof_id).nombre)+' · '+esc(prof(a.prof_id).area)+'</p><h2>'+esc(a.nombre)+'</h2></div>'+pill(a.estado)+'</div>'+
+    '<div class="geo"><span>'+esc(a.tipo)+' · '+fmtFecha(a.fecha)+' · '+esc(a.hora||'')+'</span><span>'+esc(a.lugar)+', '+esc(a.barrio)+'</span>'+(a.lat&&a.lng?'<code>'+Number(a.lat).toFixed(5)+', '+Number(a.lng).toFixed(5)+'</code><a href="'+mapsLink(a)+'" target="_blank" rel="noopener">Ver en mapa</a>':'')+'</div></div>'+
+    '<div class="split"><div class="panel"><div class="row between"><h3>Listado de inscritos ('+a.inscritos.length+')</h3><span class="small muted">'+menores+' menores de edad</span></div>'+tablaIns(a, false)+'</div>'+
+    '<div class="panel"><h3>Revisión del acta</h3>'+
+    (a.acta_url ? actaInfo(a) : '<div class="empty">El profesor aún no ha cargado el acta.</div>')+
+    (a.estado==='pendiente' ?
+      '<div class="field"><label class="lbl" for="obs">Observación (obligatoria para devolver)</label><textarea id="obs" placeholder="Ej. Falta la firma de un asistente"></textarea></div>'+
+      (S.err ? '<p class="err" role="alert">'+esc(S.err)+'</p>' : '')+
+      '<div class="row"><button type="button" class="btn ok" id="aprobar" data-do="aprobar"'+(S.busy?' disabled':'')+'>Aprobar acta</button><button type="button" class="btn bad" id="devolver" data-do="devolver"'+(S.busy?' disabled':'')+'>Devolver al profesor</button></div>'
+      : (a.observacion ? '<p class="small" style="margin:0"><strong>Observación:</strong> '+esc(a.observacion)+'</p>' : '')
+    )+
+    '</div></div>';
 }
 
-/* ---------- OFFICE ---------- */
-function vOffice(){
-  const rows=[
-    ['Entrar con el correo institucional','Cuenta Microsoft 365 de la entidad','Incluido'],
-    ['Pantallas del profesor y del supervisor','Power Apps (app de lienzo, funciona en celular)','Incluido con conectores estándar'],
-    ['Ubicación GPS al registrar','Power Apps, función Location','Incluido'],
-    ['Actividades e inscritos','Listas de SharePoint','Incluido'],
-    ['Archivos de las actas','Biblioteca de documentos de SharePoint','Incluido'],
-    ['Autorización de habeas data','Casilla obligatoria + texto legal en Power Apps; acta firmada en SharePoint','Incluido'],
-    ['Correos de confirmación y avisos','Power Automate con Outlook','Incluido con conectores estándar'],
-    ['Indicadores y mapa','Power BI (o vistas de SharePoint si no hay licencia)','Según licencia']
-  ];
-  return'<div class="prose"><h2>Cómo se construye la versión real</h2><p class="muted">Este prototipo muestra el funcionamiento. La versión para los 35 contratistas se arma con herramientas que ya vienen en la licencia de Microsoft 365 de la entidad, sin servidor ni hosting propio.</p></div>'+
-  '<div class="tablebox"><table><thead><tr><th>Lo que ves en el prototipo</th><th>Herramienta en Office</th><th>Costo adicional</th></tr></thead><tbody>'+
-  rows.map(r=>'<tr><td>'+r[0]+'</td><td>'+r[1]+'</td><td>'+r[2]+'</td></tr>').join('')+'</tbody></table></div>'+
-  '<h3>Pasos para ponerlo en marcha</h3><div class="steps">'+
-  '<div class="step"><b>Confirmar licencia</b><span>Verificar con TI que la cuenta institucional abre make.powerapps.com y que se puede crear un sitio de SharePoint.</span></div>'+
-  '<div class="step"><b>Crear el sitio</b><span>Un sitio de SharePoint con tres listas (Profesores, Actividades, Inscritos) y una biblioteca de Actas.</span></div>'+
-  '<div class="step"><b>Armar la app</b><span>Crear en Power Apps las pantallas de este prototipo, conectadas a esas listas.</span></div>'+
-  '<div class="step"><b>Automatizar avisos</b><span>Flujos de Power Automate: confirmación al cargar el acta, aviso al supervisor y recordatorio de actas pendientes.</span></div>'+
-  '<div class="step"><b>Piloto</b><span>Probar con 3 o 4 profesores durante una semana, ajustar y luego compartir con los 35.</span></div>'+
-  '</div>';
-}
-
-/* ---------- EVENTOS ---------- */
+/* ---------- GEOLOCALIZACIÓN ---------- */
 function tomarGeo(){
   const fin=(lat,lng,sim)=>{S.draftGeo={lat,lng,sim};render()};
   const sim=()=>{const b=(document.getElementById('n-barrio')||{}).value;const c=BARRIOS[b]||[4.568,-74.088];fin(c[0]+(Math.random()-.5)*.003,c[1]+(Math.random()-.5)*.003,true)};
   const box=document.getElementById('geo-box');if(box)box.innerHTML='<span class="muted">Buscando ubicación…</span>';
   let done=false;const t=setTimeout(()=>{if(!done){done=true;sim()}},4000);
-  try{navigator.geolocation.getCurrentPosition(p=>{if(done)return;done=true;clearTimeout(t);fin(p.coords.latitude,p.coords.longitude,false)},()=>{if(done)return;done=true;clearTimeout(t);sim()},{timeout:3500,enableHighAccuracy:true})}
-  catch(e){if(!done){done=true;clearTimeout(t);sim()}}
+  try{
+    navigator.geolocation.getCurrentPosition(
+      p=>{if(done)return;done=true;clearTimeout(t);fin(p.coords.latitude,p.coords.longitude,false)},
+      ()=>{if(done)return;done=true;clearTimeout(t);sim()},
+      {timeout:3500,enableHighAccuracy:true}
+    );
+  }catch(e){if(!done){done=true;clearTimeout(t);sim()}}
 }
-document.addEventListener('click',e=>{
-  const rb=e.target.closest('[data-role]');
-  if(rb){S.role=rb.dataset.role;S.view='lista';S.err='';S.errActa='';render();scrollTo(0,0);return}
-  const el=e.target.closest('[data-do]');if(!el)return;
-  const d=el.dataset.do;
-  if(d==='reset'){S.data=seed();save();S.view='lista';S.draftGeo=null;S.draftActa=null;render();toast('Datos de ejemplo restablecidos');}
-  else if(d==='nueva'){S.view='nueva';S.err='';S.draftGeo=null;render();scrollTo(0,0)}
-  else if(d==='volver'){S.view='lista';S.err='';S.errActa='';S.draftActa=null;render();scrollTo(0,0)}
-  else if(d==='abrir'){S.actId=el.dataset.id;S.view='detalle';S.err='';S.errActa='';S.draftActa=null;render();scrollTo(0,0)}
-  else if(d==='geo')tomarGeo();
-  else if(d==='delIns'){const a=act(S.actId);a.inscritos=a.inscritos.filter(p=>p.id!==el.dataset.id);save();render()}
+
+/* ---------- EVENTOS ---------- */
+document.addEventListener('click', async e=>{
+  const rb = e.target.closest('[data-role]');
+  if(rb){
+    S.role = rb.dataset.role; S.view='lista'; S.err=''; S.errActa='';
+    render(); scrollTo(0,0); return;
+  }
+  const el = e.target.closest('[data-do]');
+  if(!el) return;
+  const d = el.dataset.do;
+
+  if(d==='recargar'){ await loadAll(false); toast('Datos actualizados'); }
+  else if(d==='nueva'){ S.view='nueva'; S.err=''; S.draftGeo=null; render(); scrollTo(0,0); }
+  else if(d==='volver'){ S.view='lista'; S.err=''; S.errActa=''; S.draftActa=null; S.draftFile=null; render(); scrollTo(0,0); }
+  else if(d==='abrir'){ S.actId=el.dataset.id; S.view='detalle'; S.err=''; S.errActa=''; S.draftActa=null; S.draftFile=null; render(); scrollTo(0,0); }
+  else if(d==='geo'){ tomarGeo(); }
+  else if(d==='delIns'){
+    if(S.busy) return;
+    S.busy = true;
+    const { error } = await sb.from('inscritos').delete().eq('id', el.dataset.id);
+    S.busy = false;
+    if(error){ toast('Error al quitar: ' + error.message); return; }
+    await loadAll(true);
+    toast('Inscrito eliminado');
+  }
   else if(d==='enviarActa'){
-    const a=act(S.actId);
-    if(!S.draftActa){S.errActa='Elige el archivo del acta antes de enviar.';render();return}
-    if(!document.getElementById('a-hab').checked){S.errActa='Debes confirmar que el acta incluye la autorización de habeas data.';render();return}
-    a.acta=Object.assign({},S.draftActa,{fechaCarga:new Date().toISOString().slice(0,10)});a.habeasConfirmado=true;a.estado='pendiente';a.observacion='';
-    S.draftActa=null;S.errActa='';save();render();toast('Acta enviada a revisión');
+    if(S.busy) return;
+    const a = act(S.actId);
+    if(!S.draftFile){ S.errActa='Elige el archivo del acta antes de enviar.'; render(); return; }
+    if(!document.getElementById('a-hab').checked){ S.errActa='Debes confirmar que el acta incluye la autorización de habeas data.'; render(); return; }
+    S.busy = true; S.errActa = ''; render();
+    try{
+      const file = S.draftFile;
+      const safeName = cleanFileName(file.name);
+      const path = a.id + '/' + Date.now() + '_' + safeName;
+      const { error: upErr } = await sb.storage.from('actas').upload(path, file, { upsert: true });
+      if(upErr) throw upErr;
+
+      const { data: urlData } = sb.storage.from('actas').getPublicUrl(path);
+      const { error: updErr } = await sb.from('actividades').update({
+        acta_nombre: file.name,
+        acta_url: urlData.publicUrl,
+        habeas_confirmado: true,
+        estado: 'pendiente',
+        observacion: ''
+      }).eq('id', a.id);
+      if(updErr) throw updErr;
+
+      S.draftActa = null; S.draftFile = null; S.busy = false;
+      await loadAll(true);
+      toast('Acta subida y enviada a revisión');
+    }catch(err){
+      S.busy = false;
+      S.errActa = 'Error al subir el acta: ' + (err.message || err);
+      render();
+    }
   }
-  else if(d==='aprobar'){const a=act(S.actId);a.estado='aprobada';a.observacion='';S.err='';save();render();toast('Acta aprobada')}
-  else if(d==='devolver'){const a=act(S.actId);const o=document.getElementById('obs').value.trim();if(!o){S.err='Escribe la observación para que el profesor sepa qué corregir.';render();return}a.estado='devuelta';a.observacion=o;S.err='';save();render();toast('Acta devuelta al profesor')}
-});
-document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('tr[data-do]')){e.preventDefault();e.target.click()}});
-document.addEventListener('change',e=>{
-  const t=e.target;
-  if(t.id==='sel-prof'){S.profId=t.value;render()}
-  else if(t.id==='f-prof'){S.f.prof=t.value;render()}
-  else if(t.id==='f-estado'){S.f.estado=t.value;render()}
-  else if(t.id==='f-barrio'){S.f.barrio=t.value;render()}
-  else if(t.id==='acta-file'&&t.files[0]){
-    const f=t.files[0];S.errActa='';
-    const base={nombre:f.name,tipo:f.type||'application/octet-stream',tam:f.size,data:null};
-    if(f.type.startsWith('image/')&&f.size<6e6){const r=new FileReader();r.onload=()=>{base.data=r.result;S.draftActa=base;render()};r.readAsDataURL(f)}
-    else{S.draftActa=base;render()}
+  else if(d==='aprobar'){
+    if(S.busy) return;
+    S.busy = true; render();
+    const { error } = await sb.from('actividades').update({ estado:'aprobada', observacion:'' }).eq('id', S.actId);
+    S.busy = false;
+    if(error){ S.err = 'Error: ' + error.message; render(); return; }
+    S.err = '';
+    await loadAll(true);
+    toast('Acta aprobada');
+  }
+  else if(d==='devolver'){
+    if(S.busy) return;
+    const o = document.getElementById('obs').value.trim();
+    if(!o){ S.err='Escribe la observación para que el profesor sepa qué corregir.'; render(); return; }
+    S.busy = true; render();
+    const { error } = await sb.from('actividades').update({ estado:'devuelta', observacion:o }).eq('id', S.actId);
+    S.busy = false;
+    if(error){ S.err = 'Error: ' + error.message; render(); return; }
+    S.err = '';
+    await loadAll(true);
+    toast('Acta devuelta al profesor');
   }
 });
-document.addEventListener('submit',e=>{
+
+document.addEventListener('keydown', e=>{
+  if((e.key==='Enter'||e.key===' ') && e.target.matches('tr[data-do]')){
+    e.preventDefault(); e.target.click();
+  }
+});
+
+document.addEventListener('change', e=>{
+  const t = e.target;
+  if(t.id==='sel-prof'){ S.profId=t.value; localStorage.setItem('ultimo_prof_id', t.value); render(); }
+  else if(t.id==='f-prof'){ S.f.prof=t.value; render(); }
+  else if(t.id==='f-estado'){ S.f.estado=t.value; render(); }
+  else if(t.id==='f-barrio'){ S.f.barrio=t.value; render(); }
+  else if(t.id==='acta-file' && t.files[0]){
+    const f = t.files[0];
+    S.errActa = '';
+    S.draftFile = f;
+    const base = { nombre:f.name, tipo:f.type||'application/octet-stream', tam:f.size, preview:null };
+    if(f.type.startsWith('image/') && f.size < 8e6){
+      const r = new FileReader();
+      r.onload = ()=>{ base.preview = r.result; S.draftActa = base; render(); };
+      r.readAsDataURL(f);
+    }else{
+      S.draftActa = base; render();
+    }
+  }
+});
+
+document.addEventListener('submit', async e=>{
   e.preventDefault();
+  if(S.busy) return;
+
   if(e.target.id==='f-nueva'){
-    const v=id=>document.getElementById(id).value.trim();
-    if(!v('n-nombre')||!v('n-lugar')||!v('n-fecha')){S.err='Completa el nombre, la fecha y el lugar.';render();return}
-    const barrio=v('n-barrio');let g=S.draftGeo;
-    if(!g){const c=BARRIOS[barrio];g={lat:c[0]+(Math.random()-.5)*.003,lng:c[1]+(Math.random()-.5)*.003,sim:true}}
-    const a={id:uid(),profId:S.profId,nombre:v('n-nombre'),tipo:v('n-tipo'),fecha:v('n-fecha'),hora:v('n-hora'),barrio,lugar:v('n-lugar'),lat:+g.lat.toFixed(5),lng:+g.lng.toFixed(5),geoSimulada:g.sim,estado:'sin_acta',acta:null,habeasConfirmado:false,observacion:'',inscritos:[]};
-    S.data.actividades.push(a);save();S.err='';S.draftGeo=null;S.actId=a.id;S.view='detalle';render();scrollTo(0,0);toast('Actividad creada. Ahora inscribe a los asistentes.');
-  }else if(e.target.id==='f-ins'){
-    const v=id=>document.getElementById(id).value.trim();
-    if(!v('i-nombre')||!v('i-doc')){S.err='Escribe al menos el nombre y el documento.';render();return}
-    if(!document.getElementById('i-hab').checked){S.err='No se puede inscribir sin la autorización de tratamiento de datos.';render();return}
-    act(S.actId).inscritos.push({id:uid(),nombre:v('i-nombre'),doc:v('i-doc'),edad:v('i-edad'),tel:v('i-tel'),autoriza:true});
-    S.err='';save();render();toast('Persona inscrita');const n=document.getElementById('i-nombre');if(n)n.focus();
+    const v = id => document.getElementById(id).value.trim();
+    if(!v('n-nombre') || !v('n-lugar') || !v('n-fecha')){
+      S.err = 'Completa el nombre, la fecha y el lugar.'; render(); return;
+    }
+    const barrio = v('n-barrio');
+    let g = S.draftGeo;
+    if(!g){
+      const c = BARRIOS[barrio] || [4.568,-74.088];
+      g = { lat:c[0]+(Math.random()-.5)*.003, lng:c[1]+(Math.random()-.5)*.003, sim:true };
+    }
+    S.busy = true; S.err = ''; render();
+    const { data, error } = await sb.from('actividades').insert({
+      prof_id: S.profId,
+      nombre: v('n-nombre'),
+      tipo: v('n-tipo'),
+      fecha: v('n-fecha'),
+      hora: v('n-hora'),
+      barrio: barrio,
+      lugar: v('n-lugar'),
+      lat: +g.lat.toFixed(5),
+      lng: +g.lng.toFixed(5),
+      estado: 'sin_acta'
+    }).select().single();
+    S.busy = false;
+    if(error){ S.err = 'Error al guardar: ' + error.message; render(); return; }
+
+    S.draftGeo = null;
+    S.actId = data.id;
+    S.view = 'detalle';
+    await loadAll(true);
+    scrollTo(0,0);
+    toast('Actividad creada. Ahora inscribe a los asistentes.');
+  }
+  else if(e.target.id==='f-ins'){
+    const v = id => document.getElementById(id).value.trim();
+    if(!v('i-nombre') || !v('i-doc')){
+      S.err = 'Escribe al menos el nombre y el documento.'; render(); return;
+    }
+    if(!document.getElementById('i-hab').checked){
+      S.err = 'No se puede inscribir sin la autorización de tratamiento de datos.'; render(); return;
+    }
+    S.busy = true; S.err = ''; render();
+    const edadVal = v('i-edad');
+    const { error } = await sb.from('inscritos').insert({
+      actividad_id: S.actId,
+      nombre: v('i-nombre'),
+      documento: v('i-doc'),
+      edad: edadVal ? parseInt(edadVal, 10) : null,
+      telefono: v('i-tel'),
+      autoriza: true
+    });
+    S.busy = false;
+    if(error){ S.err = 'Error al inscribir: ' + error.message; render(); return; }
+
+    await loadAll(true);
+    toast('Persona inscrita');
+    const n = document.getElementById('i-nombre');
+    if(n) n.focus();
   }
 });
-render();
+
+loadAll(false);
 })();
 </script>
+</body>
+</html>
