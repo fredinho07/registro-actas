@@ -112,6 +112,8 @@ textarea{min-height:64px;resize:vertical}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:5px 12px;cursor:pointer;font-size:.85rem;background:var(--surface)}
 .chip input{accent-color:var(--accent)}
+.mk{background:none;border:0}.chipsprof{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.chipsprof .btn{display:inline-flex;align-items:center;gap:5px}
+.mp{font:13px/1.4 system-ui,sans-serif;min-width:200px}.mp .tiny{color:#555;font-size:11.5px}
 .mapa-loc{position:relative;z-index:0;isolation:isolate;height:min(68vh,460px);min-height:300px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--surface-2)}
 .tablebox{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r);background:var(--surface)}
 table{border-collapse:collapse;width:100%;font-size:.86rem}
@@ -521,7 +523,7 @@ const S={data:emptyData(),role:'profesor',tab:'inicio',profId:'p1',
   fs:{prof:'',acomp:'',sem:''},sesLim:40,sesSel:null,
   rg:{esc:'',prof:''},
   rep:{dia:'',mes:TODAY.getDate()<15?iso(new Date(TODAY.getFullYear(),TODAY.getMonth()-1,1)).slice(0,7):HOY.slice(0,7),grupo:''},
-  supDocMes:HOY.slice(0,7),supAct:{prof:'',est:''},user:null,regMode:false,
+  supDocMes:HOY.slice(0,7),supAct:{prof:'',est:''},mapaF:{prof:'',dias:'60'},gSupSel:null,user:null,regMode:false,
   ev:{mes:iso(new Date(TODAY.getFullYear(),TODAY.getMonth()-1,1)).slice(0,7),prof:null},
   sa:{mes:TODAY.getDate()<8?iso(new Date(TODAY.getFullYear(),TODAY.getMonth()-1,1)).slice(0,7):HOY.slice(0,7),prof:null,filtro:''},volverA:null};
 let IX={};
@@ -986,6 +988,7 @@ const mesSig=k=>{const p=k.split('-').map(Number);return iso(new Date(p[0],p[1],
 function finMes(k){const p=k.split('-');return iso(new Date(+p[0],+p[1],0))}
 function selF(id,lbl,val,opts){return `<div class="field"><label class="lbl" for="${id}">${lbl}</label><select id="${id}">${opts.map(o=>`<option value="${esc(o[0])}"${o[0]===val?' selected':''}>${esc(o[1])}</option>`).join('')}</select></div>`}
 function vDashboard(){
+  if(S.gSupSel&&IX.g[S.gSupSel])return vGrupoSup(IX.g[S.gSupSel]);
   const f=S.f;const gs=filtroGrupos();const corte=f.mes?finMes(f.mes):HOY;
   const bs=gs.flatMap(g=>IX.bG[g.id].filter(b=>b.fechaIns<=corte&&!b.retirado));
   const ss=gs.flatMap(g=>IX.sG[g.id]).filter(s=>!f.mes||s.fecha.slice(0,7)===f.mes);
@@ -1037,8 +1040,8 @@ function vDashboard(){
   </div>
   <section class="panel"><header><h3>Beneficiarios por modalidad</h3><span class="tiny muted">${nf(bs.length)} inscritos</span></header>${stack}</section>
   <section class="panel"><header><h3>Inscritos por mes</h3><span class="tiny muted">Barra clara: acumulado del mes anterior · barra oscura: nuevos del mes</span></header>${chartMensual(meses,nuevos,acum,f.mes)}</section>
+  <section class="panel"><header><h3>Dónde están y dónde estuvieron</h3><span class="tiny muted">Escenarios con inscritos y registros con ubicación</span></header>${mapa(porE)}</section>
   <div class="grid2">
-    <section class="panel"><header><h3>Dónde están</h3><span class="tiny muted">Inscritos por escenario</span></header>${mapa(porE)}</section>
     <section class="panel"><header><h3>Centros de interés</h3></header>${cs.map(([c,n])=>`<div class="hbar"><span>${esc(c)}</span><div class="track"><i style="width:${n*100/cmax}%;background:${MODCOL[CENTROS[c]]}"></i></div><b>${nf(n)} <span class="tiny muted">${pct(n,bs.length)}%</span></b></div>`).join('')||'<div class="empty">Sin datos.</div>'}
       <h4 style="margin-top:8px">Edades</h4>${ed.map(([l,n])=>`<div class="hbar"><span>${l}</span><div class="track"><i style="width:${n*100/emax}%"></i></div><b>${nf(n)}</b></div>`).join('')}
       <p class="small muted">${pct(fem,bs.length)}% mujeres · ${100-pct(fem,bs.length)}% hombres y otros</p></section>
@@ -1075,9 +1078,67 @@ function cargarLeaflet(){
   });
   return _leaf;
 }
+/* ---- Mapa del dashboard: registros con profesor, recorrido y enlaces ---- */
+/* Identificación de profesores en el mapa: 8 colores validados x 5 formas = 40 combinaciones únicas */
+const COLORES_PROF=['#257de0','#f47230','#00b894','#f2a600','#ee7fac','#008a17','#6a4ce2','#ec4647'];
+function marcaProf(id){let i=S.data.profesores.findIndex(p=>p.id===id);if(i<0)i=0;return{c:COLORES_PROF[i%8],f:Math.floor(i/8)%5}}
+function svgMarca(id,tam){
+  const m=marcaProf(id),t=tam||16;
+  const F=[`<circle cx="10" cy="10" r="7"/>`,`<rect x="3" y="3" width="14" height="14" rx="2"/>`,`<polygon points="10,2.5 18,17 2,17"/>`,`<polygon points="10,1.5 18.5,10 10,18.5 1.5,10"/>`,`<path d="M7 2h6v5h5v6h-5v5H7v-5H2V7h5z"/>`][m.f];
+  return `<svg class="marca" width="${t}" height="${t}" viewBox="0 0 20 20" aria-hidden="true" style="vertical-align:middle;flex:none"><g fill="none" stroke="#fff" stroke-width="4.5" stroke-linejoin="round">${F}</g><g fill="${m.c}" stroke="#1b1f24" stroke-opacity=".55" stroke-width="1.2" stroke-linejoin="round">${F}</g></svg>`;
+}
+function leyendaProf(){
+  const todos=regsGeo(true);const n={};todos.forEach(r=>{n[r.prof]=(n[r.prof]||0)+1});
+  const con=S.data.profesores.filter(p=>n[p.id]).sort((a,b)=>a.nombre.localeCompare(b.nombre));const sin=S.data.profesores.length-con.length;
+  return `<div class="chipsprof" role="group" aria-label="Profesores en el mapa">${con.map(p=>`<button type="button" class="btn sm${S.mapaF.prof===p.id?' primary':''}" data-do="mapaProf" data-id="${p.id}" aria-pressed="${S.mapaF.prof===p.id}">${svgMarca(p.id,15)} ${esc(p.nombre)} <span class="tiny">${n[p.id]}</span></button>`).join('')||'<span class="small muted">Nadie con registros en este periodo.</span>'}</div>${sin>0?`<p class="tiny muted">${sin} profesor${sin===1?'':'es'} sin registros con ubicación en este periodo.</p>`:''}`;
+}
+function cuandoTxt(ts){return ts&&String(ts).length>10?new Date(ts).toLocaleString('es-CO',{dateStyle:'medium',timeStyle:'short'}):fmt(ts)}
+function regsGeo(todos){
+  const F=S.mapaF;const lim=iso(addDays(parse(HOY),-(Number(F.dias)-1)));const out=[];
+  S.data.sesiones.forEach(r=>{const g=IX.g[r.grupoId];if(!g||!r.geo||r.geo.sim||r.fecha<lim)return;if(!todos&&F.prof&&g.profId!==F.prof)return;out.push({tipo:'ses',id:r.id,prof:g.profId,grupo:g.id,fecha:r.fecha,geo:r.geo,ts:r.geo.ts||r.fecha,etq:gNombre(g)})});
+  S.data.actas.forEach(r=>{if(!r.geo||r.geo.sim||r.fecha<lim)return;if(!todos&&F.prof&&r.profId!==F.prof)return;out.push({tipo:'acta',id:r.id,prof:r.profId,grupo:null,fecha:r.fecha,geo:r.geo,ts:r.geo.ts||r.fecha,etq:r.objeto})});
+  return out.sort((a,b)=>String(a.ts).localeCompare(String(b.ts)));
+}
+function lugarCercano(g){let best=null,bd=1e9;ESCENARIOS.forEach(e=>{const d=distM(g,e);if(d<bd){bd=d;best=e}});
+  if(g.fuera>0&&!geoOk(g))return 'Fuera de la localidad';return bd<=300?best.n:'Cerca de '+best.n+' ('+fmtDist(bd)+')'}
+function btnReg(r){return r.tipo==='ses'?`<button type="button" class="btn sm" data-do="mapaSesion" data-id="${r.id}">Ver sesión</button>`:`<button type="button" class="btn sm" data-do="mapaActa" data-id="${r.id}">Ver acta</button>`}
+function popupReg(r){
+  return `<div class="mp"><b>${svgMarca(r.prof,16)} ${esc(prof(r.prof).nombre)}</b><br>${r.tipo==='ses'?'Asistencia':'Acta'} · ${esc(r.etq)}<br><span class="tiny">${esc(cuandoTxt(r.ts))}</span><br>${geoPill(r.geo)}${r.geo.prec!=null?` <span class="tiny">±${Math.round(r.geo.prec)} m</span>`:''}<div class="row" style="margin-top:6px">${btnReg(r)}${r.grupo?`<button type="button" class="btn sm" data-do="mapaGrupo" data-id="${r.grupo}">Ver grupo</button>`:''}</div></div>`;
+}
+function popupEsc(e,gs){
+  const l=gs.filter(x=>x.g.escenarioId===e.id);const tot=l.reduce((n,x)=>n+x.n,0);
+  return `<div class="mp"><b>${esc(e.n)}</b><br><span class="tiny">${esc(e.b)} · ${tot} inscritos en ${l.length} grupo${l.length===1?'':'s'}</span>${l.map(x=>{const ss=IX.sG[x.g.id];const ap=pct(ss.slice(0,8).reduce((n,s)=>n+s.a,0),ss.slice(0,8).reduce((n,s)=>n+s.n,0));return `<div style="margin-top:6px;border-top:1px solid #ddd;padding-top:5px"><b>${esc(gNombre(x.g))}</b> · ${x.n} inscritos<br><span class="tiny">${esc(prof(x.g.profId).nombre)} · ${esc(horario(x.g))} · asistencia ${ap}%</span><div class="row" style="margin-top:4px"><button type="button" class="btn sm primary" data-do="mapaGrupo" data-id="${x.g.id}">Ver grupo y validar inscritos</button></div></div>`}).join('')||'<br><span class="tiny">Sin grupos con los filtros actuales.</span>'}</div>`;
+}
+function tablaUbic(regs){
+  const F=S.mapaF;
+  if(!regs.length)return '<p class="small muted">No hay registros con ubicación en este periodo.</p>';
+  if(F.prof){
+    return `<div class="tablebox"><table><thead><tr><th>Fecha y hora</th><th>Registro</th><th>Dónde estuvo</th><th>Ubicación</th><th></th></tr></thead><tbody>${regs.slice().reverse().map(r=>`<tr><td>${esc(cuandoTxt(r.ts))}</td><td class="wrapcell">${r.tipo==='ses'?'Asistencia':'Acta'} · ${esc(r.etq)}</td><td>${esc(lugarCercano(r.geo))}</td><td>${geoPill(r.geo)}</td><td>${btnReg(r)}</td></tr>`).join('')}</tbody></table></div>`;
+  }
+  const ult={};regs.forEach(r=>{ult[r.prof]=r});
+  const filas=Object.values(ult).sort((a,b)=>prof(a.prof).nombre.localeCompare(prof(b.prof).nombre));
+  const n=r=>regs.filter(x=>x.prof===r.prof).length;
+  return `<div class="tablebox"><table><thead><tr><th>Profesor</th><th>Último registro</th><th>Dónde</th><th>Ubicación</th><th class="num">Registros</th><th></th></tr></thead><tbody>${filas.map(r=>`<tr><td>${svgMarca(r.prof,15)} ${esc(prof(r.prof).nombre)}</td><td>${esc(cuandoTxt(r.ts))}<div class="tiny muted">${r.tipo==='ses'?'Asistencia':'Acta'} · ${esc(r.etq)}</div></td><td>${esc(lugarCercano(r.geo))}</td><td>${geoPill(r.geo)}</td><td class="num">${n(r)}</td><td><button type="button" class="btn sm" data-do="mapaProf" data-id="${r.prof}">Ver recorrido</button></td></tr>`).join('')}</tbody></table></div>`;
+}
+function vGrupoSup(g){
+  const m=miembros(g);const ss=IX.sG[g.id];const e=ESC[g.escenarioId];
+  return `<div class="row"><button type="button" class="btn link" id="volver-dash" data-do="volverDash">← Volver al dashboard</button></div>
+  <section class="panel"><div class="row between"><div><p class="muted small">${esc(CENTROS[g.centro]||'')} · ${esc(e.n)}, ${esc(e.b)} · Profesor: ${esc(prof(g.profId).nombre)}</p><h2>${esc(gNombre(g))}</h2><p class="small">${esc(horario(g))}</p></div><div class="row"><span class="pill azul">${m.length} inscritos</span>${g.activo?'':'<span class="pill gris">Inhabilitado</span>'}</div></div></section>
+  <div class="grid2">
+    <section class="panel"><header><h3>Inscritos (${m.length})</h3></header><div class="tablebox"><table><thead><tr><th>Nombre</th><th class="num">Edad</th><th>Inscrito</th></tr></thead><tbody>
+      ${m.map(b=>`<tr><td class="wrapcell">${esc(b.nombre)}<div class="tiny muted">${esc(b.tipoDoc)} ${esc(b.doc)}</div></td><td class="num">${b.edad}</td><td>${fmt(b.fechaIns)}</td></tr>`).join('')||'<tr><td colspan="3" class="empty">Sin inscritos.</td></tr>'}
+    </tbody></table></div></section>
+    <section class="panel"><header><h3>Sesiones de clase (${ss.length})</h3></header><div class="tablebox" style="max-height:520px;overflow:auto"><table><thead><tr><th>Fecha</th><th class="num">Asist.</th><th>Ubicación</th><th>Registro</th></tr></thead><tbody>
+      ${ss.map(x=>`<tr class="click" tabindex="0" data-do="mapaSesion" data-id="${x.id}"><td>${fmtC(x.fecha)}</td><td class="num">${x.a} de ${x.n}</td><td>${geoPill(x.geo)}</td><td>${semPill(sem(x.fecha,x.reg))}</td></tr>`).join('')||'<tr><td colspan="4" class="empty">Sin sesiones.</td></tr>'}
+    </tbody></table></div></section>
+  </div>`;
+}
 function mapa(porE){
   S._mapaE=porE;
-  return `<div class="row small"><button type="button" class="btn sm" data-do="mapaZoom">${S.mapaZoom?'Ver toda la localidad':'Acercar a la zona urbana'}</button><span class="pill dot verde">En el escenario</span><span class="pill dot rojo">Lejos o fuera de la localidad</span></div><div id="mapa-loc" class="mapa-loc" role="region" aria-label="Mapa de la localidad de San Cristóbal"><p class="muted small" style="padding:14px">Cargando mapa…</p></div><p class="tiny muted">Mapa © colaboradores de OpenStreetMap. Contorno de la localidad de San Cristóbal. Círculos azules: escenarios con su número de inscritos. Puntos: registros de asistencia y actas de los últimos 60 días.</p>`;
+  const F=S.mapaF;const regs=regsGeo();S._mapaR=regs;
+  const gs=filtroGrupos();const corte=S.f.mes?finMes(S.f.mes):HOY;S._mapaG=gs.map(g=>({g,n:IX.bG[g.id].filter(b=>b.fechaIns<=corte&&!b.retirado).length}));
+  const ctrl=`<div class="form" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr))">${selF('mapa-prof','Profesor en el mapa',F.prof,[['','Todos los profesores'],...S.data.profesores.map(p=>[p.id,p.nombre])])}${selF('mapa-dias','Registros de',F.dias,[['1','Hoy'],['7','Últimos 7 días'],['30','Últimos 30 días'],['60','Últimos 60 días']])}</div>`;
+  return ctrl+`<div class="row small"><button type="button" class="btn sm" data-do="mapaZoom">${S.mapaZoom?'Ver toda la localidad':'Acercar a la zona urbana'}</button></div><div id="mapa-loc" class="mapa-loc" role="region" aria-label="Mapa de la localidad de San Cristóbal"><p class="muted small" style="padding:14px">Cargando mapa…</p></div><p class="tiny muted">Mapa © colaboradores de OpenStreetMap. Contorno de la localidad de San Cristóbal. Círculos grandes: escenarios con su número de inscritos (toca uno para ver sus grupos). Cada profesor tiene su color y su forma; toca un punto para ver quién lo hizo y desde dónde.</p><h4 style="margin-top:10px">Profesores <span class="tiny muted">· toca uno para ver solo su recorrido; vuelve a tocarlo para ver a todos</span></h4>${leyendaProf()}<h4 style="margin-top:10px">${F.prof?'Recorrido de '+esc(prof(F.prof).nombre):'Última ubicación de cada profesor'}</h4>${tablaUbic(regs)}`;
 }
 async function initMapa(){
   const el=$('mapa-loc');if(!el)return;const porE=S._mapaE||{};
@@ -1086,17 +1147,19 @@ async function initMapa(){
     if($('mapa-loc')!==el)return;
     el.innerHTML='';
     const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-    const ac=css('--accent')||'#c8102e',ok=css('--ok')||'#1d7440',bad=css('--bad')||'#b0281f';
+    const ac='#37474f';
     const map=L.map(el,{scrollWheelZoom:false,zoomControl:true,attributionControl:true});
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>'}).addTo(map);
     const poly=L.polygon(LOC_SC,{color:ac,weight:2.5,fillColor:ac,fillOpacity:.07,interactive:false}).addTo(map);
     const mx=Math.max(1,...Object.values(porE));
     ESCENARIOS.forEach(e=>{const n=porE[e.id]||0;
-      L.circleMarker([e.lat,e.lng],{radius:n?7+Math.sqrt(n/mx)*13:5,color:ac,weight:2,fillColor:ac,fillOpacity:n?.3:.15}).addTo(map).bindTooltip(e.n+' · '+n+' inscritos',{permanent:!!S.mapaZoom,direction:'top',offset:[0,-6],opacity:.92})});
-    const lim=new Date(Date.now()-60*864e5).toISOString().slice(0,10);
-    const pts=[];S.data.sesiones.forEach(r=>{if(r.geo&&!r.geo.sim&&r.fecha>=lim)pts.push([r.geo,'Asistencia '+fmtC(r.fecha)])});S.data.actas.forEach(r=>{if(r.geo&&!r.geo.sim&&r.fecha>=lim)pts.push([r.geo,'Acta '+fmt(r.fecha)])});
-    pts.slice(-400).forEach(([g,t])=>{const bien=geoOk(g)&&(g.dist==null||g.dist<=300);L.circleMarker([g.lat,g.lng],{radius:5,color:'#fff',weight:1.5,fillColor:bien?ok:bad,fillOpacity:.95}).addTo(map).bindTooltip(t+(bien?' · en el escenario':' · lejos del escenario o fuera de la localidad'))});
-    if(S.mapaZoom)map.fitBounds([[4.545,-74.107],[4.592,-74.072]]);else map.fitBounds(poly.getBounds());
+      L.circleMarker([e.lat,e.lng],{radius:n?7+Math.sqrt(n/mx)*13:5,color:ac,weight:2,fillColor:ac,fillOpacity:n?.3:.15}).addTo(map).bindTooltip(e.n+' · '+n+' inscritos',{permanent:!!S.mapaZoom,direction:'top',offset:[0,-6],opacity:.92}).bindPopup(popupEsc(e,S._mapaG||[]),{maxWidth:300})});
+    const regs=S._mapaR||[];const F=S.mapaF;
+    if(F.prof&&regs.length>1)L.polyline(regs.map(r=>[r.geo.lat,r.geo.lng]),{color:ac,weight:2,dashArray:'6 6',opacity:.8}).addTo(map);
+    regs.forEach((r,k)=>{const g=r.geo,ult=k===regs.length-1&&!!F.prof,t=ult?28:21;
+      const m=L.marker([g.lat,g.lng],{icon:L.divIcon({className:'mk',html:svgMarca(r.prof,t),iconSize:[t,t],iconAnchor:[t/2,t/2]}),keyboard:true,title:prof(r.prof).nombre,zIndexOffset:ult?500:0}).addTo(map);
+      m.bindTooltip(prof(r.prof).nombre+' · '+(r.tipo==='ses'?'Asistencia':'Acta')+(ult?' (último)':''),{direction:'top',offset:[0,-t/2]});m.bindPopup(popupReg(r),{maxWidth:280})});
+    if(F.prof&&regs.length)map.fitBounds(L.latLngBounds(regs.map(r=>[r.geo.lat,r.geo.lng])).pad(.3),{maxZoom:16});else if(S.mapaZoom)map.fitBounds([[4.545,-74.107],[4.592,-74.072]]);else map.fitBounds(poly.getBounds());
     el.addEventListener('click',()=>map.scrollWheelZoom.enable(),{once:true});
     setTimeout(()=>map.invalidateSize(),200);
   }catch(e){console.error(e);if($('mapa-loc')===el){const a=el.previousElementSibling,b=el.nextElementSibling;if(a)a.remove();if(b)b.remove();el.outerHTML=mapaSvg(porE)}}
@@ -1582,7 +1645,7 @@ function tomarGeo(cb,ref,fail){
 function refActa(a){const n=(a.lugar||'').trim().toLowerCase();return ESCENARIOS.find(e=>e.n.toLowerCase()===n)||null}
 
 /* ================= Eventos ================= */
-function go(tab){pilaScroll.length=0;S.tab=tab;S.cambClave=false;S.docVer=null;S.gSel=null;S.actaVer=null;S.sesSel=null;S.confirmInh=false;render();window.scrollTo(0,0)}
+function go(tab){pilaScroll.length=0;S.gSupSel=null;S.tab=tab;S.cambClave=false;S.docVer=null;S.gSel=null;S.actaVer=null;S.sesSel=null;S.confirmInh=false;render();window.scrollTo(0,0)}
 document.addEventListener('click',e=>{
   const tb=e.target.closest('[data-tab]');if(tb){if(tb.dataset.tab!=='actas')S.ad=null;go(tb.dataset.tab);return}
   const el=e.target.closest('[data-do]');if(!el)return;const d=el.dataset.do;const D=S.data;
@@ -1623,6 +1686,11 @@ document.addEventListener('click',e=>{
     case 'quitarAsistente':S.ad.asistentes.splice(+el.dataset.i,1);$('ad-lista').innerHTML=listaAsistActa();break;
     case 'geoActa':{$('ad-geo').innerHTML='<span class="muted">Buscando ubicación…</span>';tomarGeo(x=>{if(!S.ad)return;S.ad.geo=x;$('ad-geo').innerHTML=geoHtml(x);if(!geoOk(x))setErr('err-acta',MSG_FUERA(x))},refActa(S.ad),m=>{if(!$('ad-geo'))return;$('ad-geo').innerHTML=geoHtml(S.ad&&S.ad.geo);setErr('err-acta',m)});break;}
     case 'mapaZoom':S.mapaZoom=!S.mapaZoom;render();break;
+    case 'mapaProf':S.mapaF.prof=S.mapaF.prof===el.dataset.id?'':el.dataset.id;render();setTimeout(()=>{const m=$('mapa-prof');if(m)m.scrollIntoView({block:'start'})},50);break;
+    case 'mapaSesion':S.tab='sesiones';S.gSupSel=null;S.sesSel=el.dataset.id;S.actaVer=null;render();window.scrollTo(0,0);break;
+    case 'mapaActa':S.tab='actas';S.gSupSel=null;S.sesSel=null;S.actaVer=el.dataset.id;render();window.scrollTo(0,0);break;
+    case 'mapaGrupo':S.tab='dashboard';S.gSupSel=el.dataset.id;S.sesSel=null;S.actaVer=null;render();window.scrollTo(0,0);break;
+    case 'volverDash':S.gSupSel=null;render();window.scrollTo(0,0);break;
     case 'geoAsis':{$('as-geo').innerHTML='<span class="muted">Buscando ubicación…</span>';const g0=IX.g[S.as.g];tomarGeo(x=>{S.asGeo=Object.assign(x,{key:S.as.g+'|'+S.as.f});if($('as-geo'))$('as-geo').innerHTML=geoAsisHtml();if(!geoOk(x))setErr('err-as',MSG_FUERA(x))},g0?ESC[g0.escenarioId]:null,m=>{if($('as-geo'))$('as-geo').innerHTML=geoAsisHtml();setErr('err-as',m)});break;}
     case 'guardarActa':{
       const a=S.ad;
@@ -1745,6 +1813,8 @@ document.addEventListener('change',e=>{
     case 'doc-mes':S.docMes=t.value;S.docVer=null;render();return;
     case 'sdoc-mes':S.supDocMes=t.value;S.docVer=null;render();return;
     case 'sact-prof':S.supAct.prof=t.value;render();return;
+    case 'mapa-prof':S.mapaF.prof=t.value;render();return;
+    case 'mapa-dias':S.mapaF.dias=t.value;render();return;
     case 'sact-est':S.supAct.est=t.value;render();return;
     case 'f-prof':S.f.prof=t.value;render();return;
     case 'f-mod':S.f.mod=t.value;if(t.value&&S.f.centro&&CENTROS[S.f.centro]!==t.value)S.f.centro='';render();return;
