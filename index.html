@@ -470,6 +470,49 @@ async function loadFromSupabase(showToast){
     setCloudStatus('Error de conexión con Supabase: '+(err.message||'verifica la tabla v2_registros'),true);
   }
 }
+/* Actualización: trae lo nuevo de Supabase sin molestar. No actualiza si hay algo a medio llenar o cambios sin guardar. */
+let refrescando=false;
+function hayAlgoEnCurso(){
+  if(S.ad||(S.as&&S.as.g)||S.cambClave||S.olvido)return true;
+  const ae=document.activeElement;
+  if(ae&&$('app')&&$('app').contains(ae)&&/^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName))return true;
+  return [...document.querySelectorAll('#app textarea')].some(t=>t.value.trim());
+}
+async function refrescarDatos(manual){
+  if(!sb||!S.user||refrescando)return;
+  if(hayAlgoEnCurso()){if(manual)toast('Termina o cancela lo que estás llenando y vuelve a pulsar Actualizar');return}
+  const cur=buildSnap(S.data);
+  if(Object.keys(cur).some(k=>cur[k]!==SNAP[k])||Object.keys(SNAP).some(k=>!(k in cur))){if(manual)toast('Hay cambios guardándose; intenta de nuevo en unos segundos');return}
+  refrescando=true;
+  const btn=$('actualizar');if(btn&&manual)btn.disabled=true;
+  try{
+    const rows=[];let from=0;const step=1000;
+    while(true){
+      const {data,error}=await sb.from('v2_registros').select('id,coleccion,datos').range(from,from+step-1);
+      if(error)throw error;
+      if(!data||!data.length)break;
+      rows.push(...data);
+      if(data.length<step)break;
+      from+=step;
+    }
+    if(!rows.length)return;
+    const D=emptyData();
+    rows.forEach(r=>{
+      if(r.coleccion==='config'&&r.datos&&r.datos.inicio)D.inicio=r.datos.inicio;
+      else if(D[r.coleccion])D[r.coleccion].push(r.datos);
+    });
+    const nueva=buildSnap(D);
+    /* ¿cambió algo en la nube mientras tanto, o el usuario empezó a escribir? */
+    const igual=Object.keys(nueva).length===Object.keys(SNAP).length&&Object.keys(nueva).every(k=>nueva[k]===SNAP[k]);
+    if(igual){if(manual)toast('Ya estás al día');return}
+    if(hayAlgoEnCurso()){if(manual)toast('Termina lo que estás llenando y vuelve a pulsar Actualizar');return}
+    const y=window.scrollY;
+    S.data=D;SNAP=nueva;render();window.scrollTo(0,y);
+    setCloudStatus('Actualizado · '+new Date().toLocaleTimeString('es-CO',{hour:'2-digit',minute:'2-digit'}),false);
+    toast('Se actualizó la información');
+  }catch(err){console.error('Actualizar:',err);if(manual)toast('No se pudo actualizar: '+(err.message||err))}
+  finally{refrescando=false;const b2=$('actualizar');if(b2)b2.disabled=false}
+}
 async function subirDocStorage(file,profId,mes){
   if(!sb)return null;
   const safe=file.name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-zA-Z0-9._-]/g,'_');
@@ -651,7 +694,7 @@ function renderTabs(){
 function nombreUsuario(){return S.user.nombre||''}
 function renderUser(){
   const n=nombreUsuario();const ini=n.split(' ').filter(x=>x.length>3).map(x=>x[0].toUpperCase()).slice(0,2).join('');
-  $('userbox').innerHTML=`<div class="avatar" aria-hidden="true">${esc(ini)}</div><div class="who"><b>${esc(n)}</b><span>${S.user.role==='profesor'?'Profesor · '+esc(prof(S.user.profId).centros.join(', ')):'Supervisor'}</span></div><button type="button" class="btn sm" id="cambclave" data-do="cambClave">Contraseña</button><button type="button" class="btn sm" id="logout" data-do="logout">Cerrar sesión</button>`;
+  $('userbox').innerHTML=`<div class="avatar" aria-hidden="true">${esc(ini)}</div><div class="who"><b>${esc(n)}</b><span>${S.user.role==='profesor'?'Profesor · '+esc(prof(S.user.profId).centros.join(', ')):'Supervisor'}</span></div><button type="button" class="btn sm" id="actualizar" data-do="actualizar" title="Traer los últimos cambios (se actualiza solo cada minuto)">↻ Actualizar</button><button type="button" class="btn sm" id="cambclave" data-do="cambClave">Contraseña</button><button type="button" class="btn sm" id="logout" data-do="logout">Cerrar sesión</button>`;
 }
 function vLogin(){
   const side=`<div class="login-side"><div><h2>Seguimiento Escuelas Deportivas</h2><p style="margin-top:8px;opacity:.9">Registro de grupos, asistencia, actas y reportes del programa.</p></div>
@@ -1762,6 +1805,7 @@ document.addEventListener('click',e=>{
   switch(d){
     case 'syncNow':loadFromSupabase(true);break;
     case 'logout':cerrarSesion(true);break;
+    case 'actualizar':refrescarDatos(true);break;
     case 'cambClave':S.cambClave=true;render();window.scrollTo(0,0);break;
     case 'cambClaveCerrar':S.cambClave=false;render();break;
     case 'olvidoClave':S.olvido=true;render();{const c=$('ol-correo');if(c)c.focus()}break;
@@ -1815,6 +1859,8 @@ document.addEventListener('click',e=>{
     case 'guardarActa':{
       const a=S.ad;
       if(!a.objeto.trim()||!a.fecha||!a.lugar.trim()){setErr('err-acta','Completa el objeto de la reunión, la fecha y el lugar.');$('ad-objeto').scrollIntoView({block:'center'});return}
+      /* Validar la ubicación ANTES de tocar al asistente en curso: así, si falla, el formulario queda como estaba */
+      if(a.geo&&!a.geo.sim&&(a.modalidad==='Presencial'||a.modalidad==='Mixta')){const r0=refActa(a);if(r0)a.geo.dist=distM(a.geo,r0);else delete a.geo.dist;if(!geoOk(a.geo)){setErr('err-acta',MSG_FUERA(a.geo)+' Si la reunión fue virtual o telefónica, cambia la modalidad. No se borró nada de lo que escribiste.');const eg=$('err-acta');if(eg)eg.scrollIntoView({block:'center'});return}}
       if(asisEnCurso()&&!agregarAsis()){setErr('err-acta','Hay un asistente sin terminar de registrar: '+$('err-aa').textContent);$('aa-doc').scrollIntoView({block:'center'});return}
       if(!a.asistentes.length){setErr('err-acta','Agrega al menos un asistente: llena sus datos, su firma y el consentimiento.');$('aa-doc').scrollIntoView({block:'center'});return}
       if(!a.geo||a.geo.sim){setErr('err-acta','Tomando tu ubicación…');tomarGeo(x=>{if(!S.ad)return;S.ad.geo=x;if($('ad-geo'))$('ad-geo').innerHTML=geoHtml(x);setErr('err-acta','');const b=$('acta-guardar');if(b)b.click()},refActa(a),m=>setErr('err-acta','No se puede guardar el acta sin la ubicación. '+m));return}
@@ -2036,6 +2082,10 @@ if(sb){
     if(RECUP){try{history.replaceState(null,'',location.pathname)}catch(_){}if(ok){S.cambClave=true;S.recup=true;render();window.scrollTo(0,0);toast('Crea tu nueva contraseña')}else toast('El enlace venció o ya se usó. Pide uno nuevo con «¿Olvidaste tu contraseña?»')}
     if(!ok)setCloudStatus('Inicia sesión para ver los datos',false)}).catch(err=>{console.error(err);setCloudStatus('Error de conexión con Supabase',true)});
 }else setCloudStatus('Sin librería de Supabase',true);
+/* Cada minuto, y al volver a la pestaña, se traen los cambios de otros usuarios (por ejemplo, un acta validada) */
+let ultRefresco=Date.now();
+setInterval(()=>{if(!document.hidden){ultRefresco=Date.now();refrescarDatos(false)}},60000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-ultRefresco>20000){ultRefresco=Date.now();refrescarDatos(false)}});
 })();
 </script>
 </body>
