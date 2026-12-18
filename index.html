@@ -577,6 +577,7 @@ async function cargarPerfiles(){
   S.perfiles=error?[]:(data||[]);
 }
 async function entrarConSesion(){
+  ultAct=0;marcarAct();
   if(!sb)return false;
   const {data:{session}}=await sb.auth.getSession();
   if(!session)return false;
@@ -588,8 +589,37 @@ async function entrarConSesion(){
   S.tab=p.role==='profesor'?'inicio':'dashboard';
   await loadFromSupabase(false);
   if(p.role==='supervisor')await cargarPerfiles();
+  ultAct=0;marcarAct();
   return true;
 }
+/* Cierre automático por inactividad: a los INACT_MIN minutos sin usar la app se cierra la sesión (aviso AVISO_SEG segundos antes).
+   La última actividad se guarda en el navegador, así que también cuenta si cierran y vuelven a abrir la página. */
+const INACT_MIN=3,AVISO_SEG=30,K_ACT='ra_ult_actividad';
+let ultAct=Date.now();
+const leerAct=()=>{let v=0;try{v=+localStorage.getItem(K_ACT)||0}catch(_){}return Math.max(ultAct,v)};
+function marcarAct(){const t=Date.now();if(t-ultAct<3000)return;ultAct=t;try{localStorage.setItem(K_ACT,String(t))}catch(_){}}
+['pointerdown','keydown','touchstart','wheel','scroll'].forEach(ev=>document.addEventListener(ev,marcarAct,{passive:true,capture:true}));
+function ocultarAviso(){const d=$('aviso-inact');if(d)d.remove()}
+function mostrarAviso(seg){
+  let d=$('aviso-inact');
+  if(!d){
+    d=document.createElement('div');d.id='aviso-inact';d.setAttribute('role','alertdialog');d.setAttribute('aria-modal','true');d.setAttribute('aria-labelledby','aviso-tit');
+    d.style.cssText='position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px';
+    d.innerHTML='<div style="background:#fff;color:#1b1b1b;max-width:380px;width:100%;border-radius:12px;padding:22px;box-shadow:0 10px 40px rgba(0,0,0,.3)"><h3 id="aviso-tit" style="margin:0 0 8px">¿Sigues ahí?</h3><p id="aviso-txt" style="margin:0 0 16px"></p><button type="button" class="btn primary" id="aviso-seguir">Seguir conectado</button></div>';
+    document.body.appendChild(d);
+    $('aviso-seguir').addEventListener('click',()=>{ultAct=0;marcarAct();ocultarAviso()});
+    $('aviso-seguir').focus();
+  }
+  $('aviso-txt').textContent='Por seguridad, tu sesión se cerrará en '+seg+' segundos por inactividad.';
+}
+function revisarInactividad(){
+  if(!S.user){ocultarAviso();return}
+  const lim=INACT_MIN*60,idle=(Date.now()-leerAct())/1000;
+  if(idle>=lim){ocultarAviso();cerrarSesion('inactividad');return}
+  if(idle>=lim-AVISO_SEG)mostrarAviso(Math.max(1,Math.ceil(lim-idle)));else ocultarAviso();
+}
+setInterval(revisarInactividad,1000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)revisarInactividad()});
 async function cerrarSesion(manual){
   S.user=null;
   try{if(sb)await sb.auth.signOut()}catch(_){}
@@ -599,7 +629,9 @@ async function cerrarSesion(manual){
   Object.keys(URLS).forEach(k=>delete URLS[k]);Object.keys(FURL).forEach(k=>delete FURL[k]);
   setCloudStatus('Sesión cerrada',false);
   render();window.scrollTo(0,0);
-  toast(manual?'Sesión cerrada':'Tu sesión terminó. Inicia sesión de nuevo.');
+  ultAct=0;marcarAct();
+  if(manual==='inactividad')toast('Por seguridad, tu sesión se cerró por inactividad. Inicia sesión de nuevo.',9000);
+  else toast(manual?'Sesión cerrada':'Tu sesión terminó. Inicia sesión de nuevo.');
 }
 /* Llama a la función admin-usuarios (solo el supervisor puede) */
 async function llamarAdmin(body){
@@ -675,7 +707,7 @@ const asisEnCurso=()=>!!($('aa-doc')&&($('aa-doc').value.trim()||$('aa-nombre').
 /* Al volver de un detalle, la página regresa a donde estaba la lista */
 const ABRE=['verActa','verSesion','abrirGrupo','saProf','evProf','verSesionDesde'];const pilaScroll=[];
 function volverScroll(){const y=pilaScroll.pop();if(y!=null)requestAnimationFrame(()=>window.scrollTo(0,y))}
-function toast(m){const t=$('toast');t.textContent=m;t.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>t.hidden=true,2800)}
+function toast(m,ms){const t=$('toast');t.textContent=m;t.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>t.hidden=true,ms||2800)}
 function setErr(id,m){const e=$(id);if(e)e.textContent=m||''}
 function csv(nombre,filas){
   const txt='﻿'+filas.map(r=>r.map(c=>{c=String(c==null?'':c);return /[";\n]/.test(c)?'"'+c.replace(/"/g,'""')+'"':c}).join(';')).join('\r\n');
@@ -2078,7 +2110,11 @@ try{localStorage.removeItem(LS)}catch(_){}
 render();
 if(sb){
   sb.auth.onAuthStateChange(ev=>{if(ev==='SIGNED_OUT'&&S.user)setTimeout(()=>cerrarSesion(false),0)});
-  entrarConSesion().then(ok=>{
+  /* Si la última actividad fue hace más de INACT_MIN minutos (por ejemplo, cerraron la pestaña y volvieron mañana), no se reanuda la sesión */
+  let caducada=false;try{const v=+localStorage.getItem(K_ACT)||0;caducada=!RECUP&&v>0&&Date.now()-v>INACT_MIN*60000}catch(_){}
+  let habiaSesion=false;
+  (caducada?sb.auth.getSession().then(({data})=>{habiaSesion=!!(data&&data.session);return sb.auth.signOut()}).catch(()=>{}):Promise.resolve()).then(()=>entrarConSesion()).then(ok=>{
+    if(caducada&&habiaSesion&&!ok)toast('Por seguridad, tu sesión se cerró por inactividad. Inicia sesión de nuevo.',9000);
     if(RECUP){try{history.replaceState(null,'',location.pathname)}catch(_){}if(ok){S.cambClave=true;S.recup=true;render();window.scrollTo(0,0);toast('Crea tu nueva contraseña')}else toast('El enlace venció o ya se usó. Pide uno nuevo con «¿Olvidaste tu contraseña?»')}
     if(!ok)setCloudStatus('Inicia sesión para ver los datos',false)}).catch(err=>{console.error(err);setCloudStatus('Error de conexión con Supabase',true)});
 }else setCloudStatus('Sin librería de Supabase',true);
