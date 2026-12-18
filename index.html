@@ -1578,6 +1578,11 @@ function vUsuarios(){
     <div class="row"><a class="btn ok" href="${mailto}">✉ Enviar desde mi correo</a><button type="button" class="btn" data-do="copiarCred">Copiar mensaje</button><button type="button" class="btn" data-do="enlaceUsuario" data-id="${esc(ult.id)}" title="Le llega un correo para que cree su propia contraseña">✉ Enviar enlace para crear su contraseña</button><button type="button" class="btn link" data-do="cerrarCred">Cerrar</button></div></div>
     <p class="tiny muted">La contraseña solo se muestra ahora; después no se puede volver a consultar. Entrégala por un medio seguro: la persona puede cambiarla desde el botón "Contraseña".</p>
   </section>`:''}
+  <section class="panel"><header><h3>Respaldo de la información</h3></header>
+    <p class="small muted">Descarga una copia de todos los registros (grupos, sesiones, actas, evaluaciones) y de las cuentas. Guárdala en un lugar seguro, por ejemplo tu OneDrive. Se recomienda hacerlo cada semana. Las fotos se guardan aparte en Supabase Storage; el archivo incluye su lista de rutas.</p>
+    <div class="row"><button type="button" class="btn primary" id="btn-respaldo" data-do="respaldo">⬇ Descargar respaldo (JSON)</button></div>
+    <p class="tiny muted" id="respaldo-msg" role="status"></p>
+  </section>
   <section class="panel"><header><h3>Crear nuevo usuario</h3></header>
     <form class="form" id="f-admin-user" novalidate>
       <div class="field"><label class="lbl" for="au-nombre">Nombre completo</label><input type="text" id="au-nombre" placeholder="Ej. Laura Méndez" required></div>
@@ -1593,6 +1598,41 @@ function vUsuarios(){
     ${us.map(u=>{const yo=S.user&&S.user.id===u.id;return `<tr><td><b>${esc(u.nombre)}</b>${yo?' <span class="pill gris">Tú</span>':''}</td><td><code>${esc(u.usuario)}</code></td><td>${esc(u.correo||'—')}</td><td>${u.role==='supervisor'?'<span class="pill dot azul">Supervisor</span>':'<span class="pill dot verde">Profesor</span>'}</td><td>${u.correo?'<button type="button" class="btn sm" data-do="enlaceUsuario" data-id="'+esc(u.id)+'" title="Envía un correo para crear una contraseña nueva">Enviar enlace</button> ':''}${yo?'':'<button type="button" class="btn sm bad" data-do="delUsuario" data-id="'+esc(u.id)+'">Eliminar</button>'}</td></tr>`}).join('')||'<tr><td colspan="5" class="empty">Aún no hay usuarios registrados.</td></tr>'}
     </tbody></table></div>
   </section>`;
+}
+/* Respaldo completo (supervisor): lee todo desde Supabase y lo baja como JSON */
+async function descargarRespaldo(){
+  const msg=$('respaldo-msg'),btn=$('btn-respaldo');
+  const say=t=>{if(msg)msg.textContent=t};
+  if(!sb||S.role!=='supervisor'){toast('Solo el supervisor puede descargar el respaldo');return}
+  if(btn)btn.disabled=true;
+  try{
+    say('Leyendo registros…');
+    const reg=[];let from=0;const step=1000;
+    while(true){
+      const {data,error}=await sb.from('v2_registros').select('id,coleccion,prof_id,datos').range(from,from+step-1);
+      if(error)throw error;
+      if(!data||!data.length)break;
+      reg.push(...data);
+      if(data.length<step)break;
+      from+=step;
+    }
+    say('Leyendo cuentas…');
+    const {data:perf,error:e2}=await sb.from('perfiles').select('id,usuario,correo,nombre,role,prof_id,creado_en');
+    if(e2)throw e2;
+    const fotos=new Set();
+    const buscar=o=>{if(typeof o==='string'){if(RUTA_FOTO.test(o))fotos.add(o)}else if(Array.isArray(o))o.forEach(buscar);else if(o&&typeof o==='object')Object.values(o).forEach(buscar)};
+    reg.forEach(r=>buscar(r.datos));
+    const porColeccion={};reg.forEach(r=>{porColeccion[r.coleccion]=(porColeccion[r.coleccion]||0)+1});
+    const paquete={tipo:'respaldo-registro-actas',version:1,generado:new Date().toISOString(),generado_por:S.user&&S.user.correo||null,
+      resumen:{registros:reg.length,cuentas:(perf||[]).length,fotos_en_storage:fotos.size,por_coleccion:porColeccion},
+      registros:reg,perfiles:perf||[],fotos_en_storage:[...fotos].sort()};
+    const nombre='respaldo-actas-'+new Date().toISOString().slice(0,10)+'.json';
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(paquete)],{type:'application/json'}));a.download=nombre;document.body.appendChild(a);a.click();
+    setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500);
+    say('Listo: '+reg.length+' registros, '+(perf||[]).length+' cuentas y '+fotos.size+' foto(s) en Storage. Archivo: '+nombre);
+    toast('Respaldo descargado');
+  }catch(err){console.error('Respaldo:',err);say('No se pudo generar el respaldo: '+(err.message||err));toast('No se pudo generar el respaldo')}
+  finally{if(btn)btn.disabled=false}
 }
 /* Informe de actas del mes (supervisor): un profesor o todos */
 function portadaActas(as,mes){
@@ -1867,6 +1907,7 @@ document.addEventListener('click',e=>{
       if(d==='tblCopiar'){const txt=filas.map(r=>r.join('\t')).join('\n');try{navigator.clipboard.writeText(txt).then(()=>toast('Tabla copiada: pégala en Excel'),()=>toast('No se pudo copiar en este navegador'))}catch(_){toast('No se pudo copiar en este navegador')}break}
       const cl=tb.cloneNode(true);cl.querySelectorAll('.noexp').forEach(c=>c.remove());imprimirHtml(`<div class="rep-print"><h3>${esc(el.dataset.n)}</h3>${cl.outerHTML}</div>`);break;}
     case 'repGrupo':S.rep.grupo=el.dataset.id;render();break;
+    case 'respaldo':descargarRespaldo();break;
     case 'csvDia':{const dia=S.rep.dia;const dd=parse(dia).getDay();const rows=[['Fecha','Profesor','Grupo','Centro de interés','Modalidad','Escenario','Barrio','Horario','Inscritos','Asistieron','% asistencia','Registro','Fecha de registro','Novedad']];
       S.data.grupos.forEach(g=>{const s=IX.sKey[g.id+'|'+dia];if(!s&&!(g.activo&&g.dias.includes(dd)))return;const e=ESC[g.escenarioId];rows.push([dia,prof(g.profId).nombre,'Grupo '+g.numero,g.centro,CENTROS[g.centro],e.n,e.b,g.hi+'-'+g.hf,s?s.n:miembros(g,dia).length,s?s.a:'',s?pct(s.a,s.n):'',s?sem(s.fecha,s.reg).t:'Sin registrar',s?s.reg:'',s?s.novedad:''])});
       csv('reporte_diario_'+dia+'.csv',rows);break;}
